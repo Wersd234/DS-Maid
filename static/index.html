@@ -516,8 +516,37 @@ class MmdStage {
       const B = this.THREE;
       if (!this.vmdLoader) this.vmdLoader = new B.VmdLoader(this.scene);
       const anim = await this.vmdLoader.loadAsync("vmd_" + Date.now(), url);
-      const handle = this.model.createRuntimeAnimation(anim);
+      this._lastAnim = anim;
+
+      // 重定向映射：模型骨骼名是全角数字（如 左人指１），VMD 常是半角（左人指1），做归一化映射
+      const modelNames = this.model.skeleton.bones.map((b) => b.name);
+      const norm = (s) => String(s)
+        .replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+        .replace(/\s+/g, "");
+      const normToModel = {};
+      for (const n of modelNames) normToModel[norm(n)] = n;
+      const retarget = {};
+      try {
+        const tracks = anim.boneTracks || anim._boneTracks || [];
+        for (const t of tracks) {
+          const tn = t.name || t.boneName;
+          if (tn && !modelNames.includes(tn) && normToModel[norm(tn)]) {
+            retarget[tn] = normToModel[norm(tn)];
+          }
+        }
+      } catch (e) {
+        console.warn("[vmd] retarget build error:", e);
+      }
+      if (Object.keys(retarget).length) {
+        console.log("[vmd] retarget:", Object.keys(retarget).length, "bones remapped");
+      }
+
+      const handle = this.model.createRuntimeAnimation(anim, retarget);
       this.model.setRuntimeAnimation(handle);
+      if (this.runtime && typeof this.runtime.playAnimation === "function") {
+        this.runtime.playAnimation();
+      }
+      console.log("[vmd] loaded & bound:", url);
     } catch (e) {
       console.error("[vmd] 播放失败", e);
       HUD.toast("动作加载失败：" + (e && e.message ? e.message : url));
@@ -924,6 +953,13 @@ async function boot() {
   if (state.mode === "3d") {
     try {
       await stage.init(state.pmxPath);
+      // 默认待机姿势：优先 pose.vmd / idle.vmd（让手指等回到自然姿态）
+      const idleVmd =
+        state.motions.find((u) => /(pose|idle|stand|tachie|待机|站立)/i.test(u)) ||
+        state.motions[0];
+      if (idleVmd) {
+        try { await stage.playVmd(idleVmd); } catch (e) { console.warn("[vmd] 默认待机加载失败", e); }
+      }
     } catch (e) {
       console.error("[3d] init failed", e);
       state.threeOK = false;
