@@ -625,9 +625,9 @@ class MmdStage {
           const raise = sm(Math.min(1, m.t / 520));
           const lower = sm(Math.max(0, (m.t - (m.dur - 620)) / 620));
           const amp = Math.max(0, raise - lower);
-          armRz = 0.55 - 0.70 * raise;          // 上臂抬到水平略上
-          elbowR = 0.62 - 2.07 * raise;         // 前臂竖起
-          wristR = 0.9 * raise + Math.sin(ph * 9) * 0.35 * amp;
+          // 直臂上举 + 整臂挥动 + 手腕小摆（不做肘弯，避免断裂感）
+          armRz = 0.55 - 2.20 * raise + Math.sin(ph * 8) * 0.20 * amp;
+          wristR = 0.4 * raise + Math.sin(ph * 8 + 0.6) * 0.25 * amp;
           headY += 0.10 * env; headZ += 0.05 * env;
           break;
         }
@@ -636,15 +636,12 @@ class MmdStage {
           upX += Math.sin(ph * 5.2 + 0.4) * 0.035 * env;
           break;
         case "shy":
+          // 低头害羞，手臂保持自然垂放（避免前伸透视缩短）
           headX += 0.30 * env; headY -= 0.16 * env;
           upX += 0.06 * env;
-          elbowL = -0.62 - 0.40 * env;
-          elbowR = 0.62 + 0.40 * env;
           break;
         case "think":
-          // 歪头思索（手臂保持自然垂放，仅轻微上抬，避免不可靠的托腮）
           headX -= 0.10 * env; headY += 0.20 * env; headZ += 0.30 * env;
-          armRz = 0.55 - 0.10 * env;
           break;
         case "sway":
           upY += Math.sin(ph * 1.6) * 0.10 * env;
@@ -653,13 +650,14 @@ class MmdStage {
           armRz = 0.55 - Math.sin(ph * 1.6) * 0.10 * env;
           break;
         case "cheer":
-          armLz = -0.55 + 2.40 * env;
-          armRz = 0.55 - 2.40 * env;
-          elbowL = -0.62 + 2.40 * env;
-          elbowR = 0.62 - 2.40 * env;
+          armLz = -0.55 + 2.30 * env;
+          armRz = 0.55 - 2.30 * env;
           headX -= 0.12 * env;
           break;
       }
+      // 直臂：肘部跟随上臂世界朝向，避免“断臂”
+      elbowL = armLz;
+      elbowR = armRz;
       if (m.t >= m.dur) this.playMotion("idle");
     }
 
@@ -703,8 +701,9 @@ class MmdStage {
     // 手臂：世界空间（T-Pose 基准；Y 轴前摆 + Z 轴抬放，Y 轴转掌）
     this._setBoneWorld("left_arm", this._q(new B.Vector3(0, 1, 0), armLy, new B.Vector3(0, 0, 1), armLz), dt, 0.12);
     this._setBoneWorld("right_arm", this._q(new B.Vector3(0, 1, 0), armRy, new B.Vector3(0, 0, 1), armRz), dt, 0.12);
-    this._setBoneWorld("left_elbow", this._q(new B.Vector3(0, 1, 0), elbowLy, new B.Vector3(0, 0, 1), elbowL), dt, 0.10);
-    this._setBoneWorld("right_elbow", this._q(new B.Vector3(0, 1, 0), elbowRy, new B.Vector3(0, 0, 1), elbowR), dt, 0.10);
+    // 直臂：肘部使用与上臂完全相同的世界朝向，避免断臂
+    this._setBoneWorld("left_elbow", this._q(new B.Vector3(0, 1, 0), armLy, new B.Vector3(0, 0, 1), armLz), dt, 0.10);
+    this._setBoneWorld("right_elbow", this._q(new B.Vector3(0, 1, 0), armRy, new B.Vector3(0, 0, 1), armRz), dt, 0.10);
     this._setBoneWorld("left_wrist", this._q(new B.Vector3(0, 1, 0), wristL), dt, 0.06);
     this._setBoneWorld("right_wrist", this._q(new B.Vector3(0, 1, 0), wristR), dt, 0.06);
 
