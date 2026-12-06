@@ -12,6 +12,7 @@ venv/
 # 数据与密钥
 data/*.db
 data/*.db-journal
+data/pmx_fix_report.json
 .env
 config.local.yaml
 
@@ -23,9 +24,14 @@ static/sprites/2d/*.png
 # 大体积资产（由用户手动下载，不入库）
 static/models/*.vrm
 static/models/*.vrma
+static/models/dafeiyu/
 static/backgrounds/*.jpg
+static/backgrounds/*.png
 static/vendor/*
 !static/vendor/.gitkeep
+
+# vendor 下载缓存
+data/vendor_cache/
 
 # 3D 源素材目录（vrm/pmx 多为几十 MB，不入库）
 大肥鱼vrm/

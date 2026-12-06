@@ -2,7 +2,7 @@
 
 轻量级 Windows 桌面 AI 伴侣，二次元看板娘质感，基于 DeepSeek 鲸鱼女仆「大肥鱼」。
 
-![大肥鱼 V0.1 预览](docs/preview.png)
+![大肥鱼 MMD 原生渲染预览](docs/mmd_preview.png)
 
 ## 两种运行方式
 
