@@ -72,3 +72,20 @@ docker compose down
 - Docker 部署：Docker Desktop
 - 可选 NVIDIA 显卡（无 NVIDIA 卡时 GPU Guard 自动降级为进程/全屏检测模式）
 - 依赖 Edge 浏览器（`msedge --app` 模式拉起竖屏窗口）
+
+## 接入模型服务
+
+`config.yaml` 的 `llm` 段决定对话后端：
+
+```yaml
+llm:
+  base_url: "http://192.168.0.58:1234/v1"   # 本地网关（OpenAI 兼容）
+  model: "deepseek-v4-flash"
+  api_key: "123"                            # 或设置环境变量 DEEPSEEK_API_KEY
+  transport: "urllib"                       # urllib=stdlib，兼容 HTTP/1.0 网关；openai=httpx
+```
+
+> 说明：本地网关若基于 HTTP/1.0（如 Python `http.server`），`httpx`/`AsyncOpenAI` 会挂起，
+> 因此默认 `transport: urllib`（stdlib，经 `asyncio.to_thread` 非阻塞）。切换到标准云端
+> DeepSeek/OpenAI 时改 `transport: openai` 即可。模型偶发不遵守 JSON 契约时，前端会回退为
+> 白话台词，不会中断对话。

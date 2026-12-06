@@ -8,9 +8,11 @@ app:
   window_height: 800
 
 llm:
-  base_url: "https://api.deepseek.com"
-  model: "deepseek-flash"
+  base_url: "http://192.168.0.58:1234/v1"
+  model: "deepseek-v4-flash"
   api_key_env: "DEEPSEEK_API_KEY"
+  api_key: "123"                   # 本地服务密钥；若设置了环境变量 DEEPSEEK_API_KEY 则优先用环境变量
+  transport: "urllib"              # urllib（stdlib，兼容本地 HTTP/1.0 网关）| openai（httpx）
   max_history_turns: 12
 
 gpu_guard:

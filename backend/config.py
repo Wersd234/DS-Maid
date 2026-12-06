@@ -25,8 +25,9 @@ class LLMConfig:
     base_url: str = "https://api.deepseek.com"
     model: str = "deepseek-flash"
     api_key_env: str = "DEEPSEEK_API_KEY"
-    max_history_turns: int = 12
     api_key: str = ""
+    transport: str = "urllib"  # urllib（stdlib，兼容 HTTP/1.0 网关）| openai（httpx）
+    max_history_turns: int = 12
 
 
 @dataclass
