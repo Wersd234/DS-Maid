@@ -1,4 +1,4 @@
-# Project Dafeiyu 用户配置
+# Project Dafeiyu 用户配置（MMD 原生直载版）
 # API Key 优先读环境变量 DEEPSEEK_API_KEY，不在本文件明文存放。
 
 app:
@@ -6,7 +6,25 @@ app:
   port: 8765
   window_width: 480
   window_height: 800
-  model_path: "/static/models/大肥鱼_吊带.vrm"   # 相对项目根的静态路径
+
+model:
+  pmx_path: "/static/models/dafeiyu/大肥鱼_吊带袜.pmx"
+  # 抽象语义 -> 当前 PMX 的日文 Morph 名（前端模糊匹配容错）
+  morph_map:
+    mouth_open: "あ"
+    blink: "まばたき"
+    happy: "笑い"
+    tease: "にこり"
+    surprised: "びっくり"
+    sleepy: "困る"
+    angry: "怒り"
+  bone_map:
+    head: "頭"
+    left_eye: "左目"
+    right_eye: "右目"
+    upper_body: "上半身"
+    left_arm: "左腕"
+    right_arm: "右腕"
 
 llm:
   base_url: "http://192.168.0.58:1234/v1"
@@ -16,14 +34,16 @@ llm:
   transport: "urllib"              # urllib（stdlib，兼容本地 HTTP/1.0 网关）| openai（httpx）
   max_history_turns: 12
 
-gpu_guard:
+perf_guard:
   default_override: "auto"         # auto | force_3d | force_2d
   poll_interval_sec: 2.0
   to_2d_gpu_pct: 65
   to_2d_vram_pct: 80
+  to_2d_cpu_pct: 85
   to_2d_hold_sec: 5.0
   to_3d_gpu_pct: 35
   to_3d_vram_pct: 65
+  to_3d_cpu_pct: 55
   to_3d_hold_sec: 30.0
   release_vram_pct: 80
   game_whitelist: ["eldenring.exe", "YuanShen.exe", "StarRail.exe", "cs2.exe"]

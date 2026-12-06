@@ -11,6 +11,26 @@ import yaml
 
 DEFAULT_CONFIG_PATH = Path(__file__).resolve().parent.parent / "config.yaml"
 
+# 抽象 mood/motion → 当前 PMX 的日文形态键（前端也使用同一份，来自 /api/config）
+DEFAULT_MORPH_MAP: dict[str, str] = {
+    "mouth_open": "あ",
+    "blink": "まばたき",
+    "happy": "笑い",
+    "tease": "にこり",
+    "surprised": "びっくり",
+    "sleepy": "困る",
+    "angry": "怒り",
+}
+
+DEFAULT_BONE_MAP: dict[str, str] = {
+    "head": "頭",
+    "left_eye": "左目",
+    "right_eye": "右目",
+    "upper_body": "上半身",
+    "left_arm": "左腕",
+    "right_arm": "右腕",
+}
+
 
 @dataclass
 class AppConfig:
@@ -18,7 +38,13 @@ class AppConfig:
     port: int = 8765
     window_width: int = 480
     window_height: int = 800
-    model_path: str = "/static/models/DeepSeek-chan.vrm"
+
+
+@dataclass
+class ModelConfig:
+    pmx_path: str = "/static/models/dafeiyu/大肥鱼_吊带袜.pmx"
+    morph_map: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_MORPH_MAP))
+    bone_map: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_BONE_MAP))
 
 
 @dataclass
@@ -27,19 +53,21 @@ class LLMConfig:
     model: str = "deepseek-flash"
     api_key_env: str = "DEEPSEEK_API_KEY"
     api_key: str = ""
-    transport: str = "urllib"  # urllib（stdlib，兼容 HTTP/1.0 网关）| openai（httpx）
+    transport: str = "urllib"  # urllib（stdlib，兼容本地 HTTP/1.0 网关）| openai（httpx）
     max_history_turns: int = 12
 
 
 @dataclass
-class GpuGuardConfig:
+class PerfGuardConfig:
     default_override: str = "auto"
     poll_interval_sec: float = 2.0
     to_2d_gpu_pct: int = 65
     to_2d_vram_pct: int = 80
+    to_2d_cpu_pct: int = 85
     to_2d_hold_sec: float = 5.0
     to_3d_gpu_pct: int = 35
     to_3d_vram_pct: int = 65
+    to_3d_cpu_pct: int = 55
     to_3d_hold_sec: float = 30.0
     release_vram_pct: int = 80
     game_whitelist: list[str] = field(default_factory=list)
@@ -63,8 +91,9 @@ class VoiceConfig:
 @dataclass
 class ConfigBundle:
     app: AppConfig = field(default_factory=AppConfig)
+    model: ModelConfig = field(default_factory=ModelConfig)
     llm: LLMConfig = field(default_factory=LLMConfig)
-    gpu_guard: GpuGuardConfig = field(default_factory=GpuGuardConfig)
+    perf_guard: PerfGuardConfig = field(default_factory=PerfGuardConfig)
     vision: VisionConfig = field(default_factory=VisionConfig)
     voice: VoiceConfig = field(default_factory=VoiceConfig)
 
@@ -88,14 +117,16 @@ def load_config(path: str | Path | None = None) -> ConfigBundle:
         raw = loaded
 
     app = AppConfig(**_section(raw, "app"))
+    model = ModelConfig(**_section(raw, "model"))
     llm = LLMConfig(**_section(raw, "llm"))
-    gpu = GpuGuardConfig(**_section(raw, "gpu_guard"))
+    perf = PerfGuardConfig(**_section(raw, "perf_guard"))
     vision = VisionConfig(**_section(raw, "vision"))
     voice = VoiceConfig(**_section(raw, "voice"))
 
-    # API Key：环境变量优先；未设置则保持空串，由 brain 在请求时给出明确指引
     env_key = os.environ.get(llm.api_key_env, "").strip()
     if env_key:
         llm.api_key = env_key
 
-    return ConfigBundle(app=app, llm=llm, gpu_guard=gpu, vision=vision, voice=voice)
+    return ConfigBundle(
+        app=app, model=model, llm=llm, perf_guard=perf, vision=vision, voice=voice
+    )

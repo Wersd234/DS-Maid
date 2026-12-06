@@ -30,7 +30,7 @@ launch.bat
 launch-docker.bat
 README.md
 IMPLEMENTATION_PLAN.md
-scripts/
+scripts/__pycache__
 .env
 Dockerfile
 docker-compose.yml

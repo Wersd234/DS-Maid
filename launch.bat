@@ -15,6 +15,19 @@ if not defined PYTHON (
     exit /b 1
 )
 
+REM ---- 1.5 准备 vendor（首次运行）与贴图修复 ----
+if not exist "static\vendor\babylon-mmd\esm\index.js" (
+    echo [准备] 首次运行：下载并准备 Babylon / babylon-mmd vendor ...
+    %PYTHON% scripts\prepare_vendor.py
+    if errorlevel 1 (
+        echo [错误] vendor 准备失败，请检查网络后重试。
+        pause
+        exit /b 1
+    )
+)
+echo [检查] 修复 PMX 断链贴图 ...
+%PYTHON% scripts\fix_pmx_paths.py
+
 REM ---- 2. 后台拉起 uvicorn（独立窗口，标题 dafeiyu-backend）----
 if not exist "data" mkdir "data"
 start "dafeiyu-backend" cmd /c "%PYTHON% -m uvicorn backend.main:app --host 127.0.0.1 --port 8765 > data\server.log 2>&1"

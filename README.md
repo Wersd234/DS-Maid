@@ -22,14 +22,15 @@ python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
 
-# 3. 设置 API Key（环境变量）
-#    Windows:  setx DEEPSEEK_API_KEY "sk-xxxx"   （新开终端生效）
+# 3. 准备前端 vendor（Babylon 9.15 + babylon-mmd 1.3，一次性，需网络）
+python scripts\prepare_vendor.py
 
-# 4. 放置 3D 模型
-#    从 https://github.com/tegnike/deepseek-chan-vrm 下载 DeepSeek-chan.vrm
-#    放入 static\models\DeepSeek-chan.vrm
+# 4. 放置模型：大肥鱼_吊带袜.pmx + textures/ 放入 static\models\dafeiyu\
+#    （首次启动会自动修复已知断链贴图）
 
-# 5. 启动
+# 5. 设置 API Key / 本地网关（见下方「接入模型服务」）
+
+# 6. 启动（launch.bat 会自动检查 vendor 并修复贴图）
 launch.bat
 ```
 
@@ -62,8 +63,8 @@ docker compose down
 
 | 版本 | 内容 | 状态 |
 |------|------|------|
-| V0.1 (M1) | 双模渲染骨架 + 基础大脑 + edge-tts 语音 + GPU Guard | 进行中 |
-| V0.2 (M2) | `.vrma` 动作、Raycaster 部位互动、背景切换、2D 快照工具 | 规划 |
+| V0.1 (M1) | 原生 MMD `.pmx` 直载 + 裙摆 Bullet 物理 + 双模 + 基础大脑 + edge-tts 对口型 | 进行中 |
+| V0.2 (M2) | `.vmd` 动作、`scene.pick` 部位互动、背景切换、2D 快照工具 | 规划 |
 | V0.3 (M3) | 持久记忆、离线 STT、定时看屏关怀、本地工具 | 规划 |
 | V1.0 (M4) | GPT-SoVITS 定制音色、离线打包、断线重连与日志 | 规划 |
 
@@ -72,7 +73,7 @@ docker compose down
 - Windows 10/11
 - 本地开发：Python 3.11 / 3.12
 - Docker 部署：Docker Desktop
-- 可选 NVIDIA 显卡（无 NVIDIA 卡时 GPU Guard 自动降级为进程/全屏检测模式）
+- 可选 NVIDIA 显卡（无 NVIDIA 卡时 Perf Guard 自动降级为 CPU/进程检测模式）
 - 依赖 Edge 浏览器（`msedge --app` 模式拉起竖屏窗口）
 
 ## 接入模型服务

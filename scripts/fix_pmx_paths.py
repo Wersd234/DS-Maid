@@ -76,7 +76,16 @@ def parse_texture_section(path: Path) -> dict:
     # 顶点
     (vcount,) = struct.unpack_from("<i", b, off)
     off += 4
+    vmin = [float("inf")] * 3
+    vmax = [float("-inf")] * 3
     for _ in range(vcount):
+        vx, vy, vz = struct.unpack_from("<3f", b, off)
+        if vx < vmin[0]: vmin[0] = vx
+        if vy < vmin[1]: vmin[1] = vy
+        if vz < vmin[2]: vmin[2] = vz
+        if vx > vmax[0]: vmax[0] = vx
+        if vy > vmax[1]: vmax[1] = vy
+        if vz > vmax[2]: vmax[2] = vz
         off += 12 + 12 + 8 + add_uv * 16          # pos + normal + uv + additional uv
         wt = b[off]
         off += 1
@@ -119,6 +128,8 @@ def parse_texture_section(path: Path) -> dict:
         "raw": b,
         "vcount": vcount,
         "fcount": fcount,
+        "vmin": vmin,
+        "vmax": vmax,
     }
 
 

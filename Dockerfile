@@ -20,10 +20,14 @@ RUN apt-get update \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# 拷贝后端与静态资源
+# 拷贝后端、脚本与静态资源
 COPY backend/ backend/
+COPY scripts/ scripts/
 COPY static/ static/
 COPY config.yaml .
+
+# 准备 Babylon / babylon-mmd vendor（构建期一次性，需要网络）
+RUN python scripts/prepare_vendor.py
 
 ENV PYTHONPATH=/app
 

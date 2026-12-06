@@ -1,10 +1,11 @@
-"""FastAPI 主入口：静态托管、REST、WebSocket 广播、后台协程生命周期。"""
+"""FastAPI 主入口：静态托管、REST、WebSocket 广播、后台协程生命周期、MIME 修正。"""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
-import os
+import mimetypes
+import sys
 from datetime import datetime
 from pathlib import Path
 
@@ -13,23 +14,62 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .brain import Brain, BrainError
-from .config import ConfigBundle, load_config
-from .gpu_guard import GPUGuard
-from .memory import Memory
-from .vision import Vision
-from .voice import Voice
-
 BASE_DIR = Path(__file__).resolve().parent.parent
+if str(BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR))
+
+# 必须在挂载 StaticFiles 前注册，覆盖 Windows 注册表可能给出的错误 MIME
+mimetypes.add_type("application/wasm", ".wasm")
+mimetypes.add_type("application/octet-stream", ".pmx")
+mimetypes.add_type("application/octet-stream", ".vmd")
+
+from .brain import Brain, BrainError  # noqa: E402
+from .config import ConfigBundle, load_config  # noqa: E402
+from .memory import Memory  # noqa: E402
+from .perf_guard import PerfGuard  # noqa: E402
+from .vision import Vision  # noqa: E402
+from .voice import Voice  # noqa: E402
+
 STATIC_DIR = BASE_DIR / "static"
 AUDIO_DIR = STATIC_DIR / "audio"
+MOTIONS_DIR = STATIC_DIR / "motions"
 DATA_DIR = BASE_DIR / "data"
 
 cfg: ConfigBundle = load_config()
 
+# 模型真实包围盒（来自 PMX 顶点），供前端精确取景；解析失败则为空
+MODEL_BOUNDS: dict = {}
+
+
+def _compute_model_bounds() -> None:
+    global MODEL_BOUNDS
+    try:
+        from scripts.fix_pmx_paths import parse_texture_section
+
+        pmx_fs = BASE_DIR / cfg.model.pmx_path.lstrip("/")
+        if not pmx_fs.is_file():
+            return
+        info = parse_texture_section(pmx_fs)
+        vmin, vmax = info["vmin"], info["vmax"]
+        MODEL_BOUNDS = {
+            "min_x": round(vmin[0], 3),
+            "max_x": round(vmax[0], 3),
+            "min_y": round(vmin[1], 3),
+            "max_y": round(vmax[1], 3),
+            "min_z": round(vmin[2], 3),
+            "max_z": round(vmax[2], 3),
+            "height": round(vmax[1] - vmin[1], 3),
+            "width": round(vmax[0] - vmin[0], 3),
+        }
+        print(f"[startup] model bounds: {MODEL_BOUNDS}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[startup] 计算模型包围盒失败: {exc}")
+
+
+_compute_model_bounds()
+
 app = FastAPI(title="dafeiyu", version="0.1.0")
 
-# ---- 组件实例化 ----
 memory = Memory(DATA_DIR / "memory.db")
 vision = Vision(cfg.vision)
 voice = Voice(cfg.voice, AUDIO_DIR)
@@ -56,7 +96,7 @@ class WSManager:
         for ws in clients:
             try:
                 await ws.send_json(payload)
-            except Exception:  # noqa: BLE001 - 单个连接失败不影响其它
+            except Exception:  # noqa: BLE001
                 await self.disconnect(ws)
 
 
@@ -67,7 +107,7 @@ async def ws_broadcast(payload: dict) -> None:
     await ws_manager.broadcast(payload)
 
 
-gpu_guard = GPUGuard(cfg.gpu_guard, ws_broadcast)
+perf_guard = PerfGuard(cfg.perf_guard, ws_broadcast)
 
 
 # ---- 请求体模型 ----
@@ -86,11 +126,28 @@ class DndRequest(BaseModel):
 
 
 # ---- 生命周期 ----
+def _run_pmx_fix() -> None:
+    """启动时修复 PMX 断链贴图（幂等）。"""
+    try:
+        from scripts.fix_pmx_paths import fix as fix_pmx
+
+        pmx_fs = BASE_DIR / cfg.model.pmx_path.lstrip("/")
+        if pmx_fs.is_file():
+            rep = fix_pmx(pmx_fs, mode="copy", check_only=False)
+            s = rep["summary"]
+            print(f"[startup] pmx fix: fixed={s['fixed']} ok={s['already_ok']} unresolved={s['unresolved']}")
+        else:
+            print(f"[startup] 未找到 PMX，跳过贴图修复: {pmx_fs}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[startup] PMX 贴图修复失败（不阻断启动）: {exc}")
+
+
 @contextlib.asynccontextmanager
 async def lifespan(_app: FastAPI):
     voice.cleanup(keep_last=3)
+    await asyncio.to_thread(_run_pmx_fix)
     tasks = [
-        asyncio.create_task(gpu_guard.run()),
+        asyncio.create_task(perf_guard.run()),
         asyncio.create_task(vision.auto_watch_loop()),
     ]
     try:
@@ -101,16 +158,21 @@ async def lifespan(_app: FastAPI):
         for t in tasks:
             with contextlib.suppress(asyncio.CancelledError):
                 await t
-        gpu_guard.shutdown()
+        perf_guard.shutdown()
 
 
 app.router.lifespan_context = lifespan
 
 
-# ---- 静态与基础路由 ----
+def _list_motions() -> list[str]:
+    if not MOTIONS_DIR.exists():
+        return []
+    return sorted(f"/static/motions/{p.name}" for p in MOTIONS_DIR.glob("*.vmd"))
+
+
 @app.get("/health")
 async def health() -> dict:
-    return {"status": "ok", "mode": gpu_guard.active_mode()}
+    return {"status": "ok", "mode": perf_guard.active_mode()}
 
 
 @app.get("/")
@@ -125,14 +187,17 @@ async def index() -> FileResponse:
 async def api_config() -> dict:
     period = _current_period()
     return {
-        "default_mode": gpu_guard.active_mode(),
-        "override": gpu_guard.override,
+        "pmx_path": cfg.model.pmx_path,
+        "motions": _list_motions(),
+        "morph_map": cfg.model.morph_map,
+        "bone_map": cfg.model.bone_map,
+        "model_bounds": MODEL_BOUNDS,
+        "default_mode": perf_guard.active_mode(),
+        "override": perf_guard.override,
         "period": period,
         "bg_url": f"/static/backgrounds/bg_{period}.jpg",
-        "model_path": cfg.app.model_path,
-        "actions": ["idle", "nod", "wave", "shy", "think"],
+        "metrics": perf_guard.snapshot(),
         "voice_ready": True,
-        "metrics": gpu_guard.snapshot(),
     }
 
 
@@ -154,8 +219,8 @@ async def api_chat(req: ChatRequest) -> dict:
 
 @app.post("/api/mode")
 async def api_mode(req: ModeRequest) -> dict:
-    gpu_guard.set_override(req.override)
-    return {"override": gpu_guard.override, "active_mode": gpu_guard.active_mode()}
+    perf_guard.set_override(req.override)
+    return {"override": perf_guard.override, "active_mode": perf_guard.active_mode()}
 
 
 @app.post("/api/dnd")
@@ -166,11 +231,9 @@ async def api_dnd(req: DndRequest) -> dict:
 
 @app.post("/api/save_sprite")
 async def api_save_sprite() -> JSONResponse:
-    # M2 开发辅助接口，M1 预留
     return JSONResponse(status_code=501, content={"detail": "M2 启用：3D 立绘快照导出"})
 
 
-# ---- WebSocket ----
 @app.websocket("/ws")
 async def ws_endpoint(ws: WebSocket) -> None:
     await ws_manager.connect(ws)
@@ -178,9 +241,9 @@ async def ws_endpoint(ws: WebSocket) -> None:
         await ws.send_json(
             {
                 "type": "hello",
-                "mode": gpu_guard.active_mode(),
-                "override": gpu_guard.override,
-                "metrics": gpu_guard.snapshot(),
+                "mode": perf_guard.active_mode(),
+                "override": perf_guard.override,
+                "metrics": perf_guard.snapshot(),
             }
         )
         bg_period = _current_period()
@@ -212,6 +275,5 @@ def _current_period() -> str:
     return "night"
 
 
-# 静态资源挂载（放在最后，避免覆盖 API 路由）
 if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
