@@ -1,0 +1,994 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>大肥鱼 · Dafeiyu</title>
+<style>
+  :root {
+    --bg-morning: linear-gradient(160deg, #ffe7c7 0%, #ffd1a6 40%, #b9d9ff 100%);
+    --bg-day: linear-gradient(160deg, #cfe9ff 0%, #eaf6ff 45%, #d6f0e2 100%);
+    --bg-dusk: linear-gradient(160deg, #ffd0b0 0%, #ff9f8a 40%, #7a7fd6 100%);
+    --bg-night: linear-gradient(160deg, #0e1630 0%, #1b2a4a 45%, #3a2d5c 100%);
+    --glass: rgba(18, 24, 40, 0.42);
+    --glass-border: rgba(255, 255, 255, 0.22);
+    --text: #f4f7ff;
+    --accent: #79e0ff;
+    --accent-2: #ffb3d9;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; }
+  body {
+    font-family: "Microsoft YaHei UI", "PingFang SC", "Segoe UI", sans-serif;
+    color: var(--text);
+    background: var(--bg-night);
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  /* ===== Layer 1 · 背景层 ===== */
+  #bg-layer { position: fixed; inset: 0; z-index: 0; overflow: hidden; }
+  #bg-image {
+    position: absolute; inset: -20px;
+    background-size: cover; background-position: center;
+    transition: opacity 0.8s ease;
+    opacity: 0;
+  }
+  #bg-image.loaded { opacity: 1; }
+  #bg-fallback {
+    position: absolute; inset: 0;
+    background: var(--bg-night);
+    transition: background 1.2s ease;
+  }
+  #bg-vignette {
+    position: absolute; inset: 0;
+    background: radial-gradient(ellipse at 50% 38%, transparent 35%, rgba(0,0,0,0.38) 100%);
+    pointer-events: none;
+  }
+
+  /* ===== Layer 2 · 角色舞台层 ===== */
+  #stage-layer { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
+  #stage3d {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    transition: opacity 0.3s ease;
+    opacity: 1;
+  }
+  #stage3d.hidden { opacity: 0; }
+  #stage2d {
+    position: absolute; left: 50%; bottom: 6%;
+    transform: translateX(-50%);
+    max-height: 84%; max-width: 92%;
+    object-fit: contain;
+    opacity: 0;
+    transition: opacity 0.3s ease;
+    filter: drop-shadow(0 10px 30px rgba(0,0,0,0.35));
+  }
+  #stage2d.visible { opacity: 1; animation: breathe2d 3.6s ease-in-out infinite; }
+  @keyframes breathe2d {
+    0%, 100% { transform: translateX(-50%) translateY(0); }
+    50% { transform: translateX(-50%) translateY(-3px); }
+  }
+  #stage2d-fallback {
+    position: absolute; left: 50%; bottom: 8%;
+    transform: translateX(-50%);
+    display: none;
+    width: min(72%, 340px);
+    aspect-ratio: 3 / 5;
+    border-radius: 46% 46% 40% 40% / 18% 18% 10% 10%;
+    background: radial-gradient(circle at 50% 22%, #9fe9ff 0%, #5b7fe0 45%, #2b3a73 100%);
+    box-shadow: 0 0 80px rgba(121, 224, 255, 0.35), inset 0 -20px 60px rgba(0,0,0,0.25);
+    font-size: 84px; text-align: center; line-height: 1.6;
+    animation: breathe2d 3.6s ease-in-out infinite;
+  }
+  #stage2d-fallback.show { display: block; }
+
+  /* ===== Layer 3 · HUD 交互层 ===== */
+  #hud-layer {
+    position: absolute; inset: 0; z-index: 2;
+    display: flex; flex-direction: column; justify-content: space-between;
+    pointer-events: none;
+  }
+
+  /* 顶部状态栏 */
+  #topbar {
+    display: flex; align-items: center; gap: 8px;
+    padding: 10px 12px;
+    pointer-events: auto;
+    background: linear-gradient(to bottom, rgba(8,12,24,0.55), transparent);
+  }
+  .pill-group {
+    display: flex; gap: 2px; padding: 3px;
+    border-radius: 999px;
+    background: var(--glass);
+    border: 1px solid var(--glass-border);
+    backdrop-filter: blur(10px);
+  }
+  .pill {
+    border: none; background: transparent; color: var(--text);
+    font-size: 11px; padding: 4px 10px; border-radius: 999px;
+    cursor: pointer; opacity: 0.72; transition: all 0.2s ease;
+    font-family: inherit;
+  }
+  .pill:hover { opacity: 1; }
+  .pill.active {
+    background: linear-gradient(135deg, rgba(121,224,255,0.9), rgba(255,179,217,0.9));
+    color: #0b1020; font-weight: 700; opacity: 1;
+  }
+  #badges { display: flex; gap: 6px; margin-left: auto; }
+  .badge {
+    font-size: 10px; padding: 3px 8px; border-radius: 8px;
+    background: rgba(10,16,30,0.5); border: 1px solid var(--glass-border);
+    backdrop-filter: blur(8px); color: var(--accent); white-space: nowrap;
+  }
+  .top-actions { display: flex; gap: 6px; }
+  .icon-btn {
+    width: 30px; height: 30px; border-radius: 10px;
+    border: 1px solid var(--glass-border); background: var(--glass);
+    backdrop-filter: blur(10px); color: var(--text); cursor: pointer;
+    font-size: 13px; display: grid; place-items: center; transition: all 0.2s;
+  }
+  .icon-btn:hover { border-color: var(--accent); }
+  .icon-btn.on { background: rgba(255,120,120,0.35); border-color: #ff9b9b; }
+
+  /* 底部对话框 */
+  #dialog { padding: 0 10px 12px; pointer-events: auto; }
+  #dialog-glass {
+    position: relative;
+    border-radius: 20px;
+    padding: 14px 16px 12px;
+    background: linear-gradient(160deg, rgba(24,30,52,0.72), rgba(14,18,32,0.62));
+    border: 1px solid var(--glass-border);
+    backdrop-filter: blur(18px) saturate(140%);
+    box-shadow: 0 12px 40px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.14);
+  }
+  #dialog-glass::before {
+    content: ""; position: absolute; inset: 0; border-radius: 20px;
+    background: radial-gradient(circle at 15% 0%, rgba(121,224,255,0.16), transparent 55%);
+    pointer-events: none;
+  }
+  .nameplate {
+    display: flex; align-items: center; gap: 8px;
+    font-size: 13px; font-weight: 700; letter-spacing: 0.5px;
+    margin-bottom: 8px;
+  }
+  #mood-tag {
+    font-size: 10px; font-weight: 400; color: var(--accent-2);
+    padding: 2px 8px; border-radius: 999px;
+    background: rgba(255,179,217,0.14); border: 1px solid rgba(255,179,217,0.3);
+  }
+  #subtitle {
+    min-height: 42px; max-height: 96px; overflow-y: auto;
+    font-size: 13.5px; line-height: 1.6; color: #eef3ff;
+    margin-bottom: 10px; white-space: pre-wrap; word-break: break-word;
+    scrollbar-width: thin;
+  }
+  #subtitle .caret {
+    display: inline-block; width: 2px; height: 14px; margin-left: 2px;
+    background: var(--accent); vertical-align: middle;
+    animation: blinkCaret 1s steps(1) infinite;
+  }
+  @keyframes blinkCaret { 50% { opacity: 0; } }
+  #chat-form { display: flex; gap: 6px; align-items: center; }
+  #chat-input {
+    flex: 1; min-width: 0;
+    border: 1px solid var(--glass-border); border-radius: 12px;
+    background: rgba(8,12,24,0.45); color: var(--text);
+    padding: 9px 12px; font-size: 13px; outline: none; font-family: inherit;
+  }
+  #chat-input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(121,224,255,0.18); }
+  #chat-input::placeholder { color: rgba(235,242,255,0.45); }
+  .action-btn {
+    border: 1px solid var(--glass-border); border-radius: 12px;
+    background: rgba(12,18,34,0.55); color: var(--text);
+    padding: 9px 11px; font-size: 12.5px; cursor: pointer;
+    white-space: nowrap; transition: all 0.2s; font-family: inherit;
+  }
+  .action-btn:hover { border-color: var(--accent); }
+  .action-btn:disabled { opacity: 0.45; cursor: default; }
+  .action-btn.primary {
+    background: linear-gradient(135deg, rgba(121,224,255,0.95), rgba(255,179,217,0.95));
+    color: #0b1020; font-weight: 700; border: none;
+  }
+
+  /* toast */
+  #toast {
+    position: fixed; left: 50%; top: 64px; transform: translateX(-50%) translateY(-12px);
+    background: rgba(12,18,34,0.9); border: 1px solid var(--glass-border);
+    color: var(--text); font-size: 12px; padding: 8px 14px; border-radius: 12px;
+    opacity: 0; pointer-events: none; transition: all 0.3s ease; z-index: 10;
+    backdrop-filter: blur(10px);
+  }
+  #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  #stage-fade {
+    position: fixed; inset: 0; z-index: 1; pointer-events: none;
+    background: #070a14; opacity: 0; transition: opacity 0.3s ease;
+  }
+</style>
+<!-- 版本锁定：three@0.180.0 + @pixiv/three-vrm@3.5.5（官方配对，peer three>=0.137） -->
+<!-- 离线回退：可将下方 URL 替换为 /static/vendor/ 下的同版本 .module.js -->
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/",
+    "@pixiv/three-vrm": "https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3.5.5/lib/three-vrm.module.min.js"
+  }
+}
+</script>
+</head>
+<body>
+  <div id="bg-layer">
+    <div id="bg-fallback"></div>
+    <div id="bg-image"></div>
+    <div id="bg-vignette"></div>
+  </div>
+
+  <div id="stage-layer">
+    <canvas id="stage3d"></canvas>
+    <img id="stage2d" alt="大肥鱼" />
+    <div id="stage2d-fallback">🐳</div>
+  </div>
+
+  <div id="stage-fade"></div>
+
+  <div id="hud-layer">
+    <header id="topbar">
+      <div class="pill-group" id="mode-pills">
+        <button class="pill" data-override="auto">自动</button>
+        <button class="pill" data-override="force_3d">锁定3D</button>
+        <button class="pill" data-override="force_2d">锁定2D</button>
+      </div>
+      <div id="badges">
+        <span class="badge" id="gpu-badge">GPU --</span>
+        <span class="badge" id="vram-badge">VRAM --</span>
+      </div>
+      <div class="top-actions">
+        <button class="icon-btn" id="btn-dnd" title="勿扰模式">🌙</button>
+        <button class="icon-btn" id="btn-bg" title="切换背景">🎨</button>
+      </div>
+    </header>
+
+    <footer id="dialog">
+      <div id="dialog-glass">
+        <div class="nameplate">🐳 大肥鱼 <span id="mood-tag">neutral</span></div>
+        <div id="subtitle">主人，今天也一起加油吧～</div>
+        <form id="chat-form">
+          <input id="chat-input" type="text" placeholder="和我说点什么…" autocomplete="off" />
+          <button type="button" class="action-btn" id="btn-watch">👀 看屏</button>
+          <button type="submit" class="action-btn primary" id="btn-send">发送</button>
+        </form>
+      </div>
+    </footer>
+  </div>
+
+  <div id="toast"></div>
+
+<script type="module">
+"use strict";
+
+/* ============================================================
+ * 工具
+ * ============================================================ */
+const $ = (s) => document.querySelector(s);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const MOODS = ["neutral", "happy", "tease", "surprised", "sleepy"];
+const spriteURL = (mood) => `/static/sprites/2d/${mood}.png`;
+
+const state = {
+  mode: "3d",
+  override: "auto",
+  mood: "neutral",
+  period: "night",
+  modelPath: "/static/models/DeepSeek-chan.vrm",
+  threeOK: true,
+  mouse: { x: 0, y: 0 },
+  mouseInside: false,
+};
+
+/* ============================================================
+ * HUD
+ * ============================================================ */
+const HUD = {
+  setModeBadge(mode, override, silent = false) {
+    document.querySelectorAll("#mode-pills .pill").forEach((el) => {
+      el.classList.toggle("active", el.dataset.override === override);
+    });
+    if (silent) return;
+    if (this._lastMode !== mode) {
+      this._lastMode = mode;
+      this.toast(mode === "2d" ? "已切换 · 2D 省电模式" : "已切换 · 3D 全特效");
+    }
+  },
+  setMetrics(m) {
+    if (!m) return;
+    const gpu = Number.isFinite(m.gpu) ? Math.round(m.gpu) : "--";
+    const vram = Number.isFinite(m.vram) ? m.vram.toFixed(0) : "--";
+    $("#gpu-badge").textContent = `GPU ${gpu}%`;
+    $("#vram-badge").textContent = `VRAM ${vram}%`;
+  },
+  setMood(mood) {
+    state.mood = MOODS.includes(mood) ? mood : "neutral";
+    $("#mood-tag").textContent = state.mood;
+  },
+  typewriter(text, speed = 38) {
+    const el = $("#subtitle");
+    el.textContent = "";
+    let i = 0;
+    const caret = document.createElement("span");
+    caret.className = "caret";
+    el.appendChild(caret);
+    clearInterval(this._tw);
+    this._tw = setInterval(() => {
+      if (i >= text.length) {
+        clearInterval(this._tw);
+        caret.remove();
+        return;
+      }
+      caret.before(document.createTextNode(text[i++]));
+      el.scrollTop = el.scrollHeight;
+    }, speed);
+  },
+  toast(msg, ms = 2200) {
+    const el = $("#toast");
+    el.textContent = msg;
+    el.classList.add("show");
+    clearTimeout(this._toastT);
+    this._toastT = setTimeout(() => el.classList.remove("show"), ms);
+  },
+  setBusy(busy) {
+    $("#btn-send").disabled = busy;
+    $("#btn-watch").disabled = busy;
+  },
+};
+
+/* ============================================================
+ * AudioLayer · 播放 + AnalyserNode 口型能量
+ * ============================================================ */
+class AudioLayer {
+  constructor() {
+    this.ctx = null;
+    this.analyser = null;
+    this.audioEl = null;
+    this.data = null;
+    this.level = 0;
+    this._raf = null;
+  }
+  _ensure() {
+    if (this.ctx) return;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    this.ctx = new AC();
+    this.analyser = this.ctx.createAnalyser();
+    this.analyser.fftSize = 512;
+    this.analyser.smoothingTimeConstant = 0.7;
+    this.data = new Uint8Array(this.analyser.fftSize);
+    this.audioEl = new Audio();
+    this.audioEl.crossOrigin = "anonymous";
+    const src = this.ctx.createMediaElementSource(this.audioEl);
+    src.connect(this.analyser);
+    this.analyser.connect(this.ctx.destination);
+    this._loop();
+  }
+  _loop() {
+    if (!this.analyser) return;
+    this.analyser.getByteTimeDomainData(this.data);
+    let sum = 0;
+    for (let i = 0; i < this.data.length; i++) {
+      const v = (this.data[i] - 128) / 128;
+      sum += v * v;
+    }
+    const rms = Math.sqrt(sum / this.data.length);
+    // 平滑 + 阈值，映射到 0~1 口型权重
+    this.level += (Math.min(1, rms * 3.2) - this.level) * 0.35;
+    this._raf = requestAnimationFrame(() => this._loop());
+  }
+  async play(url) {
+    if (!url) return;
+    this._ensure();
+    if (!this.ctx) return;
+    if (this.ctx.state === "suspended") {
+      try { await this.ctx.resume(); } catch {}
+    }
+    this.audioEl.src = url;
+    try { await this.audioEl.play(); } catch (e) { console.warn("音频播放失败", e); }
+  }
+  getLevel() { return this.level; }
+}
+
+/* ============================================================
+ * WSClient · 断线指数退避重连
+ * ============================================================ */
+class WSClient {
+  constructor(url) {
+    this.url = url;
+    this.handlers = {};
+    this.ws = null;
+    this.retry = 0;
+    this.connect();
+  }
+  on(type, cb) { (this.handlers[type] ||= []).push(cb); return this; }
+  connect() {
+    try {
+      this.ws = new WebSocket(this.url);
+    } catch (e) {
+      this._reconnect();
+      return;
+    }
+    this.ws.onopen = () => { this.retry = 0; };
+    this.ws.onmessage = (ev) => {
+      let msg;
+      try { msg = JSON.parse(ev.data); } catch { return; }
+      (this.handlers[msg.type] || []).forEach((cb) => { try { cb(msg); } catch (e) { console.warn(e); } });
+    };
+    this.ws.onclose = () => this._reconnect();
+    this.ws.onerror = () => { try { this.ws.close(); } catch {} };
+  }
+  _reconnect() {
+    const delay = Math.min(30000, 1000 * 2 ** Math.min(this.retry++, 5));
+    setTimeout(() => this.connect(), delay);
+  }
+  send(obj) {
+    if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify(obj));
+  }
+}
+
+/* ============================================================
+ * Renderer3D · 加载 VRM + 呼吸/眨眼/lookAt/A-Pose + 分级释放
+ * ============================================================ */
+class Renderer3D {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.THREE = null;
+    this.loaderModules = null;
+    this.renderer = null;
+    this.scene = null;
+    this.camera = null;
+    this.vrm = null;
+    this.rafId = null;
+    this.state = "2d"; // '3d' | '2d' | 'disposing'
+    this.clock = null;
+    this.headBone = null;
+    this.spineBone = null;
+    this.chestBone = null;
+    this.blinkTimer = 3 + Math.random() * 2;
+    this.blinkPhase = -1;
+    this.lookTarget = { x: 0, y: 0 };
+    this.currentMood = "neutral";
+    this.mouthWeight = 0;
+    this._disposables = null;
+  }
+
+  async loadModules() {
+    if (this.THREE) return;
+    const THREE = await import("three");
+    const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js");
+    const { VRMLoaderPlugin, VRMUtils } = await import("@pixiv/three-vrm");
+    this.THREE = THREE;
+    this.loaderModules = { GLTFLoader, VRMLoaderPlugin, VRMUtils };
+  }
+
+  async rebuild(modelUrl) {
+    if (this.state === "3d") return true;
+    // Level 1 停帧缓存后恢复：场景/渲染器仍在显存，直接恢复渲染循环，避免重复创建 WebGL 上下文
+    if (this.renderer && this.scene && this.vrm) {
+      this.canvas.classList.remove("hidden");
+      this.state = "3d";
+      this._start();
+      return true;
+    }
+    if (!state.threeOK) return false;
+    this.state = "disposing";
+    try {
+      await this.loadModules();
+      this._createScene();
+      await this._loadVRM(modelUrl);
+      this.canvas.classList.remove("hidden");
+      this.state = "3d";
+      this._start();
+      return true;
+    } catch (e) {
+      console.error("[3D] 初始化失败", e);
+      state.threeOK = false;
+      this.state = "2d";
+      this._disposeAll();
+      HUD.toast("3D 资源加载失败，已回退 2D 模式");
+      return false;
+    }
+  }
+
+  _createScene() {
+    const THREE = this.THREE;
+    const w = this.canvas.clientWidth || 480;
+    const h = this.canvas.clientHeight || 800;
+    this.renderer = new THREE.WebGLRenderer({
+      canvas: this.canvas, alpha: true, antialias: true, premultipliedAlpha: false,
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setSize(w, h, false);
+    this.renderer.setClearColor(0x000000, 0);
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
+
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(30, w / h, 0.1, 20);
+    // 七分身构图：膝盖以上 + 头顶留白
+    this.camera.position.set(0, 1.12, 2.15);
+    this.camera.lookAt(0, 1.04, 0);
+
+    // 正面柔和主光
+    const key = new THREE.DirectionalLight(0xfff3e6, 2.0);
+    key.position.set(-1.2, 2.2, 2.6);
+    this.scene.add(key);
+    // 侧后方青蓝轮廓光
+    const rim = new THREE.DirectionalLight(0x59d6ff, 2.4);
+    rim.position.set(2.2, 1.8, -1.6);
+    this.scene.add(rim);
+    // 环境补光
+    this.scene.add(new THREE.HemisphereLight(0xbfd9ff, 0x4a3b66, 0.9));
+
+    this.clock = new THREE.Clock();
+  }
+
+  async _loadVRM(modelUrl) {
+    const { GLTFLoader, VRMLoaderPlugin, VRMUtils } = this.loaderModules;
+    const loader = new GLTFLoader();
+    loader.register((parser) => new VRMLoaderPlugin(parser));
+    const gltf = await new Promise((resolve, reject) => {
+      loader.load(modelUrl, resolve, undefined, reject);
+    });
+    const vrm = gltf.userData.vrm;
+    if (!vrm) throw new Error("VRM 解析失败");
+    try { VRMUtils.removeUnnecessaryVertices(gltf.scene); } catch {}
+    try { VRMUtils.combineSkeletons(gltf.scene); } catch {}
+    try { VRMUtils.rotateVRM0(vrm); } catch {}
+    this.vrm = vrm;
+    this.scene.add(vrm.scene);
+
+    const humanoid = vrm.humanoid;
+    this.headBone = humanoid?.getNormalizedBoneNode("head");
+    this.spineBone = humanoid?.getNormalizedBoneNode("spine");
+    this.chestBone = humanoid?.getNormalizedBoneNode("chest");
+    this._applyAPose(humanoid);
+  }
+
+  _applyAPose(humanoid) {
+    // 放下初始 T-Pose 双臂（程序化 A-Pose 回退）
+    try {
+      const l = humanoid?.getNormalizedBoneNode("leftUpperArm");
+      const r = humanoid?.getNormalizedBoneNode("rightUpperArm");
+      if (l) l.rotation.z = Math.PI * 0.32;
+      if (r) r.rotation.z = -Math.PI * 0.32;
+    } catch {}
+  }
+
+  _start() {
+    this._stop();
+    const loop = () => {
+      this.rafId = requestAnimationFrame(loop);
+      this._update();
+      if (this.renderer && this.scene && this.camera) {
+        this.renderer.render(this.scene, this.camera);
+      }
+    };
+    this.rafId = requestAnimationFrame(loop);
+  }
+
+  _update() {
+    if (!this.vrm) return;
+    const t = this.clock.getElapsedTime();
+
+    // 呼吸：脊柱微幅起伏
+    if (this.chestBone) {
+      this.chestBone.rotation.x = Math.sin(t * 1.15) * 0.012;
+    }
+    if (this.spineBone) {
+      this.spineBone.rotation.x = Math.sin(t * 1.15 - 0.4) * 0.008;
+    }
+
+    // 眨眼
+    this._updateBlink();
+
+    // 视线跟随
+    this._updateLook();
+
+    // 表情 + 口型
+    this._updateExpression(t);
+  }
+
+  _updateBlink() {
+    const em = this.vrm.expressionManager;
+    if (!em) return;
+    this.blinkTimer -= 1 / 60;
+    if (this.blinkPhase < 0 && this.blinkTimer <= 0) {
+      this.blinkPhase = 0;
+      this.blinkTimer = 3 + Math.random() * 2.5;
+    }
+    let blink = 0;
+    if (this.blinkPhase >= 0) {
+      this.blinkPhase += 1 / 60;
+      const p = this.blinkPhase / 0.16;
+      if (p >= 1) { this.blinkPhase = -1; blink = 0; }
+      else blink = Math.sin(p * Math.PI);
+    }
+    this._setExpression(em, "blink", blink);
+  }
+
+  _updateLook() {
+    if (!this.headBone) return;
+    const targetYaw = state.mouseInside ? state.mouse.x * 0.5 : 0;
+    const targetPitch = state.mouseInside ? -state.mouse.y * 0.32 : 0;
+    this.lookTarget.x += (targetYaw - this.lookTarget.x) * 0.08;
+    this.lookTarget.y += (targetPitch - this.lookTarget.y) * 0.08;
+    this.headBone.rotation.y = this.lookTarget.x;
+    this.headBone.rotation.x = this.lookTarget.y;
+  }
+
+  _updateExpression(t) {
+    const em = this.vrm.expressionManager;
+    if (!em) return;
+    // 口型：平滑读取音频能量
+    const target = Math.min(1, audioLayer.getLevel() * 0.9);
+    this.mouthWeight += (target - this.mouthWeight) * 0.4;
+    this._setExpression(em, "aa", this.mouthWeight);
+    this._setExpression(em, "a", this.mouthWeight * 0.6);
+    // 情绪基调（轻微，不覆盖眨眼/口型）
+    const moodMap = { neutral: null, happy: "happy", tease: "relaxed", surprised: "surprised", sleepy: "relaxed" };
+    const moodExpr = moodMap[this.currentMood];
+    if (moodExpr) this._setExpression(em, moodExpr, 0.85);
+  }
+
+  _setExpression(em, name, weight) {
+    try {
+      if (em.getExpression(name)) em.setValue(name, weight);
+    } catch {}
+  }
+
+  setMood(mood) { this.currentMood = mood; }
+
+  // Level 1：停帧保留缓存
+  disposeLevel1() {
+    this._stop();
+    this.canvas.classList.add("hidden");
+    this.state = "2d";
+  }
+
+  // Level 2：彻底释放显存
+  disposeLevel2() {
+    this._stop();
+    this._disposeAll();
+    this.canvas.classList.add("hidden");
+    // forceContextLoss 后同一 canvas 无法安全重建 WebGL 上下文，替换为全新节点
+    const fresh = document.createElement("canvas");
+    fresh.id = "stage3d";
+    fresh.classList.add("hidden");
+    this.canvas.replaceWith(fresh);
+    this.canvas = fresh;
+    this.state = "2d";
+  }
+
+  _stop() {
+    if (this.rafId != null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+  }
+
+  _disposeAll() {
+    const seen = new Set();
+    const disposeObj = (obj) => {
+      if (!obj || seen.has(obj)) return;
+      seen.add(obj);
+      try { obj.dispose && obj.dispose(); } catch {}
+    };
+    if (this.scene) {
+      this.scene.traverse((obj) => {
+        if (!obj.isMesh) return;
+        try { disposeObj(obj.geometry); } catch {}
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        mats.forEach((m) => {
+          if (!m) return;
+          for (const k in m) {
+            const v = m[k];
+            if (v && v.isTexture) disposeObj(v);
+          }
+          disposeObj(m);
+        });
+      });
+      try { this.scene.clear(); } catch {}
+    }
+    if (this.renderer) {
+      try { this.renderer.dispose(); } catch {}
+      try { this.renderer.forceContextLoss(); } catch {}
+    }
+    this.renderer = null;
+    this.scene = null;
+    this.camera = null;
+    this.vrm = null;
+    this._disposables = null;
+  }
+}
+
+/* ============================================================
+ * Renderer2D · 透明立绘 + CSS 呼吸
+ * ============================================================ */
+class Renderer2D {
+  constructor(imgEl, fallbackEl) {
+    this.img = imgEl;
+    this.fallback = fallbackEl;
+    this.img.onerror = () => {
+      this.img.classList.remove("visible");
+      this.fallback.classList.add("show");
+    };
+    this.img.onload = () => {
+      this.fallback.classList.remove("show");
+      this.img.classList.add("visible");
+    };
+  }
+  enter(mood) {
+    this.setMood(mood);
+    this.img.classList.add("visible");
+  }
+  exit() {
+    this.img.classList.remove("visible");
+    this.fallback.classList.remove("show");
+  }
+  setMood(mood) {
+    const url = spriteURL(mood);
+    if (this.img.getAttribute("src") !== url) {
+      this.img.setAttribute("src", url);
+    }
+  }
+}
+
+/* ============================================================
+ * ModeManager · 分级释放 + 0.3s 淡入淡出
+ * ============================================================ */
+class ModeManager {
+  constructor(renderer3d, renderer2d) {
+    this.r3 = renderer3d;
+    this.r2 = renderer2d;
+    this.current = "3d";
+    this._chain = Promise.resolve();
+  }
+  applyMode(cmd) {
+    this._chain = this._chain
+      .then(() => this._apply(cmd))
+      .catch((e) => console.warn("[mode]", e));
+    return this._chain;
+  }
+  async _apply(cmd) {
+    const desired = cmd.mode === "2d" ? "2d" : "3d";
+    const fade = $("#stage-fade");
+    if (desired === this.current) {
+      document.querySelectorAll("#mode-pills .pill").forEach((el) => {
+        el.classList.toggle("active", el.dataset.override === state.override);
+      });
+      return;
+    }
+    fade.style.opacity = "0.7";
+    await sleep(300);
+
+    if (desired === "2d") {
+      if (cmd.release_vram) {
+        this.r3.disposeLevel2();
+        state.threeOK = true; // 重建时允许再次尝试
+      } else {
+        this.r3.disposeLevel1();
+      }
+      $("#stage3d").classList.add("hidden");
+      this.r2.enter(state.mood);
+    } else {
+      this.r2.exit();
+      const ok = await this.r3.rebuild(state.modelPath);
+      if (!ok) {
+        // 3D 不可用则停留 2D
+        this.r2.enter(state.mood);
+        fade.style.opacity = "0";
+        this.current = "2d";
+        state.mode = "2d";
+        return;
+      }
+    }
+    await sleep(120);
+    fade.style.opacity = "0";
+    this.current = desired;
+    state.mode = desired;
+  }
+}
+
+/* ============================================================
+ * 背景层 · 4 时段 + 视差
+ * ============================================================ */
+const BG_STYLES = {
+  morning: "var(--bg-morning)",
+  day: "var(--bg-day)",
+  dusk: "var(--bg-dusk)",
+  night: "var(--bg-night)",
+};
+const BG_ORDER = ["morning", "day", "dusk", "night"];
+
+function setPeriodBackground(period, url) {
+  state.period = period;
+  $("#bg-fallback").style.background = BG_STYLES[period] || BG_STYLES.night;
+  if (!url) return;
+  const img = $("#bg-image");
+  const probe = new Image();
+  probe.onload = () => { img.style.backgroundImage = `url("${url}")`; img.classList.add("loaded"); };
+  probe.onerror = () => { img.classList.remove("loaded"); img.style.backgroundImage = "none"; };
+  probe.src = url;
+}
+
+function setupParallax() {
+  const img = $("#bg-image");
+  window.addEventListener("mousemove", (e) => {
+    const nx = (e.clientX / window.innerWidth - 0.5) * 2;
+    const ny = (e.clientY / window.innerHeight - 0.5) * 2;
+    state.mouse.x = nx;
+    state.mouse.y = ny;
+    state.mouseInside = true;
+    img.style.transform = `translate(${-nx * 8}px, ${-ny * 8}px)`;
+  });
+  window.addEventListener("mouseleave", () => { state.mouseInside = false; });
+}
+
+/* ============================================================
+ * 启动
+ * ============================================================ */
+const audioLayer = new AudioLayer();
+const renderer3d = new Renderer3D($("#stage3d"));
+const renderer2d = new Renderer2D($("#stage2d"), $("#stage2d-fallback"));
+const modeManager = new ModeManager(renderer3d, renderer2d);
+const ws = new WSClient(`ws://${location.host}/ws`);
+
+async function sendChat(text, watchScreen) {
+  HUD.setBusy(true);
+  try {
+    const resp = await fetch("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: text || "", watch_screen: !!watchScreen, source: watchScreen ? "tap" : "text" }),
+    });
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({}));
+      throw new Error(err.detail || `HTTP ${resp.status}`);
+    }
+    const data = await resp.json();
+    applyReply(data);
+  } catch (e) {
+    console.error(e);
+    HUD.toast(`出错了：${e.message}`);
+    HUD.typewriter("呜…主人，我刚刚走神了一下，再说一次好吗？");
+  } finally {
+    HUD.setBusy(false);
+  }
+}
+
+function applyReply(data) {
+  HUD.setMood(data.mood);
+  HUD.typewriter(data.reply || "");
+  renderer3d.setMood(state.mood);
+  if (state.mode === "2d") renderer2d.setMood(state.mood);
+  if (data.audio_url) audioLayer.play(data.audio_url);
+}
+
+async function applyModeOverride(override) {
+  try {
+    const resp = await fetch("/api/mode", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ override }),
+    });
+    const data = await resp.json();
+    state.override = data.override;
+    if (data.override === "force_2d") {
+      modeManager.applyMode({ mode: "2d", release_vram: false });
+    } else if (data.override === "force_3d") {
+      modeManager.applyMode({ mode: "3d", release_vram: false });
+    }
+    HUD.setModeBadge(state.mode, state.override);
+  } catch (e) {
+    HUD.toast("切换模式失败");
+  }
+}
+
+function bindHUD() {
+  document.querySelectorAll("#mode-pills .pill").forEach((el) => {
+    el.addEventListener("click", () => applyModeOverride(el.dataset.override));
+  });
+  $("#btn-dnd").addEventListener("click", async () => {
+    const on = !$("#btn-dnd").classList.contains("on");
+    $("#btn-dnd").classList.toggle("on", on);
+    try {
+      await fetch("/api/dnd", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: on }),
+      });
+      HUD.toast(on ? "勿扰模式已开启" : "勿扰模式已关闭");
+    } catch {}
+  });
+  $("#btn-bg").addEventListener("click", () => {
+    const idx = (BG_ORDER.indexOf(state.period) + 1) % BG_ORDER.length;
+    const p = BG_ORDER[idx];
+    setPeriodBackground(p, `/static/backgrounds/bg_${p}.jpg`);
+    HUD.toast(`背景：${p}`);
+  });
+  $("#chat-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const input = $("#chat-input");
+    const text = input.value.trim();
+    if (!text) return;
+    input.value = "";
+    sendChat(text, false);
+  });
+  $("#btn-watch").addEventListener("click", () => sendChat("", true));
+  // 首次交互恢复 AudioContext
+  window.addEventListener("pointerdown", () => { audioLayer._ensure(); }, { once: true });
+}
+
+function bindWS() {
+  ws.on("hello", (msg) => {
+    state.override = msg.override || "auto";
+    HUD.setModeBadge(msg.mode || state.mode, state.override, true);
+    HUD.setMetrics(msg.metrics);
+  });
+  ws.on("render_mode", (msg) => {
+    HUD.setMetrics(msg.metrics);
+    modeManager.applyMode(msg);
+    HUD.setModeBadge(msg.mode, state.override);
+  });
+  ws.on("assistant_speak", (msg) => applyReply(msg));
+  ws.on("bg_change", (msg) => setPeriodBackground(msg.period, msg.bg_url));
+  ws.on("pong", () => {});
+}
+
+async function boot() {
+  bindHUD();
+  bindWS();
+  setupParallax();
+
+  // 载入配置
+  let cfg = {};
+  try {
+    cfg = await (await fetch("/api/config")).json();
+  } catch {}
+  state.mode = cfg.default_mode || "3d";
+  state.override = cfg.override || "auto";
+  state.modelPath = cfg.model_path || state.modelPath;
+  setPeriodBackground(cfg.period || "night", cfg.bg_url);
+  HUD.setMetrics(cfg.metrics);
+
+  // 优先 3D，失败回退 2D
+  if (state.mode === "3d") {
+    const ok = await renderer3d.rebuild(state.modelPath);
+    if (!ok) {
+      renderer2d.enter(state.mood);
+      state.mode = "2d";
+    } else {
+      renderer3d.setMood(state.mood);
+    }
+  } else {
+    $("#stage3d").classList.add("hidden");
+    renderer2d.enter(state.mood);
+  }
+  HUD.setModeBadge(state.mode, state.override, true);
+
+  // 窗口尺寸变化
+  window.addEventListener("resize", () => {
+    if (!renderer3d.renderer || !renderer3d.camera) return;
+    const w = $("#stage3d").clientWidth, h = $("#stage3d").clientHeight;
+    renderer3d.camera.aspect = w / h;
+    renderer3d.camera.updateProjectionMatrix();
+    renderer3d.renderer.setSize(w, h, false);
+  });
+
+  // 周期心跳
+  setInterval(() => ws.send({ type: "ping" }), 20000);
+}
+
+boot();
+</script>
+</body>
+</html>

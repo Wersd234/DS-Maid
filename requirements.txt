@@ -3,7 +3,7 @@
 fastapi==0.165.0
 uvicorn[standard]==0.55.0
 websockets==15.0.0
-pydantic==2.12.1
+pydantic==2.14.4
 pyyaml==6.0.2
 # AI 与视觉
 openai==1.80.0
