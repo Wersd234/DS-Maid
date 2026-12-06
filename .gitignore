@@ -12,6 +12,8 @@ venv/
 # 数据与密钥
 data/*.db
 data/*.db-journal
+data/*.log
+data/_*
 data/pmx_fix_report.json
 .env
 config.local.yaml
