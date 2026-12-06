@@ -281,6 +281,8 @@ class MmdStage {
     this.motion = { name: "idle", t: 0, dur: 0 };
     this.viewIndex = 0;
     this._frame = null;
+    this.worldPose = {};
+    this.bindWorld = {};
   }
 
   async loadModules() {
@@ -293,6 +295,8 @@ class MmdStage {
     B.DirectionalLight = (await import("@babylonjs/core/Lights/directionalLight.js")).DirectionalLight;
     B.Vector3 = (await import("@babylonjs/core/Maths/math.vector.js")).Vector3;
     B.Quaternion = (await import("@babylonjs/core/Maths/math.vector.js")).Quaternion;
+    B.Matrix = (await import("@babylonjs/core/Maths/math.vector.js")).Matrix;
+    B.Space = (await import("@babylonjs/core/Maths/math.axis.js")).Space;
     B.Color3 = (await import("@babylonjs/core/Maths/math.color.js")).Color3;
     B.Color4 = (await import("@babylonjs/core/Maths/math.color.js")).Color4;
     B.LoadAssetContainerAsync = (await import("@babylonjs/core/Loading/sceneLoader.js")).LoadAssetContainerAsync;
@@ -368,15 +372,27 @@ class MmdStage {
   }
 
   _resolveBones() {
+    const B = this.THREE;
     const bones = (this.model && this.model.skeleton && this.model.skeleton.bones) || [];
     this.boneList = bones.map((b) => b.name);
     this.bones = {};
+    this.bindWorld = {};
     for (const [key, wanted] of Object.entries(state.boneMap || {})) {
       const name = this._findName(this.boneList, wanted);
       if (name) {
         const b = bones.find((x) => x.name === name);
         this.bones[key] = b;
         this.boneRest[key] = b.rotationQuaternion.clone();
+        // T-Pose 下该骨骼的世界朝向（用于世界空间摆姿）
+        try {
+          const inv = b.getAbsoluteInverseBindMatrix();
+          const m = B.Matrix.Invert(inv);
+          const q = new B.Quaternion(), p = new B.Vector3(), s = new B.Vector3();
+          m.decompose(p, q, s);
+          this.bindWorld[key] = q;
+        } catch (e) {
+          this.bindWorld[key] = b.rotationQuaternion.clone();
+        }
       }
     }
     console.log("[mmd] bones:", this.boneList.length, "mapped:", Object.keys(this.bones));
@@ -465,13 +481,27 @@ class MmdStage {
     b.rotationQuaternion = B.Quaternion.Slerp(cur, target, Math.min(1, k));
   }
 
+  // 世界空间摆姿：qDeltaWorld 是相对 T-Pose 世界朝向的旋转
+  _setBoneWorld(key, qDeltaWorld, dt, tau = 0.10) {
+    const b = this.bones[key];
+    const bind = this.bindWorld[key];
+    if (!b || !bind || !qDeltaWorld) return;
+    const B = this.THREE;
+    const target = qDeltaWorld.multiply(bind);
+    const cur = this.worldPose[key] || bind.clone();
+    const k = 1 - Math.exp(-Math.max(0.5, dt) / 1000 / tau);
+    const next = B.Quaternion.Slerp(cur, target, Math.min(1, k));
+    this.worldPose[key] = next;
+    try { b.setRotationQuaternion(next, B.Space.WORLD, this.mmdMesh); } catch (e) { /* ignore */ }
+  }
+
   _smoothstep(x) {
     x = Math.max(0, Math.min(1, x));
     return x * x * (3 - 2 * x);
   }
 
   playMotion(name) {
-    const dur = { wave: 2800, nod: 1500, shy: 2600, think: 3200, sway: 5200, spin: 2600 }[name] || 0;
+    const dur = { wave: 2800, nod: 1500, shy: 2600, think: 3200, sway: 5200, cheer: 3000 }[name] || 0;
     this.motion = { name: name || "idle", t: 0, dur };
     return this.motion.name;
   }
@@ -570,18 +600,18 @@ class MmdStage {
     look.x += (ty - look.x) * 0.08;
     look.y += (tp - look.y) * 0.08;
 
-    // 基础待机：呼吸 + 轻微重心/头部游移（避免“木头人”）
+    // 待机基础（世界 Z 角：左负右正 = 自然下垂）
     let upX = Math.sin(t * 1.05) * 0.016;
     let upY = Math.sin(t * 0.55) * 0.022;
     let upZ = Math.sin(t * 0.7) * 0.010;
     let headX = look.y * 0.22 + Math.sin(t * 0.42) * 0.018;
     let headY = look.x * 0.32 + Math.sin(t * 0.33) * 0.02;
     let headZ = Math.sin(t * 0.5) * 0.018;
-    let neckX = 0, neckY = 0;
-    let armLz = -0.5, armRz = 0.5, armLx = 0, armRx = 0;
-    let elbowL = 0, elbowR = 0, wristL = 0, wristR = 0;
-    // 待机轻微肘弯，避免手臂僵直
-    elbowL = -0.12; elbowR = -0.12;
+    let armLz = -0.55, armRz = 0.55;
+    let armLy = 0, armRy = 0;
+    let elbowL = -0.62, elbowR = 0.62;
+    let elbowLy = 0, elbowRy = 0;
+    let wristL = 0, wristR = 0;
 
     // 动作叠加（回绕到 idle）
     const m = this.motion;
@@ -595,11 +625,9 @@ class MmdStage {
           const raise = sm(Math.min(1, m.t / 520));
           const lower = sm(Math.max(0, (m.t - (m.dur - 620)) / 620));
           const amp = Math.max(0, raise - lower);
-          // 上臂抬到水平 → 肘部竖起前臂 → 腕部转掌并左右摆
-          armRz = 0.5 - 1.70 * raise;
-          elbowR = -1.20 * raise + 0.10 * lower;
-          wristR = 0.8 * raise + Math.sin(ph * 9) * 0.30 * amp;
-          armRx = -0.08 * raise;
+          armRz = 0.55 - 0.70 * raise;          // 上臂抬到水平略上
+          elbowR = 0.62 - 2.07 * raise;         // 前臂竖起
+          wristR = 0.9 * raise + Math.sin(ph * 9) * 0.35 * amp;
           headY += 0.10 * env; headZ += 0.05 * env;
           break;
         }
@@ -609,43 +637,44 @@ class MmdStage {
           break;
         case "shy":
           headX += 0.30 * env; headY -= 0.16 * env;
-          upX += 0.06 * env; upY += 0.05 * env;
-          armLz = -0.5 - 0.55 * env; armRz = 0.5 + 0.55 * env;
-          elbowL = -0.12 + 0.55 * env; elbowR = -0.12 + 0.55 * env;
+          upX += 0.06 * env;
+          elbowL = -0.62 - 0.40 * env;
+          elbowR = 0.62 + 0.40 * env;
           break;
         case "think":
-          headX -= 0.10 * env; headY += 0.20 * env; headZ += 0.12 * env;
-          armRz = 0.5 - 0.85 * env; armRx = -0.25 * env;
-          elbowR = -0.12 - 1.35 * env;
-          wristR = 0.6 * env;
-          upY += 0.03 * env;
+          // 歪头思索（手臂保持自然垂放，仅轻微上抬，避免不可靠的托腮）
+          headX -= 0.10 * env; headY += 0.20 * env; headZ += 0.30 * env;
+          armRz = 0.55 - 0.10 * env;
           break;
         case "sway":
-          upY += Math.sin(ph * 1.6) * 0.18 * env;
-          headY += Math.sin(ph * 1.6) * 0.08 * env;
-          armLz = -0.5 + Math.sin(ph * 1.6) * 0.16 * env;
-          armRz = 0.5 - Math.sin(ph * 1.6) * 0.16 * env;
+          upY += Math.sin(ph * 1.6) * 0.10 * env;
+          headY += Math.sin(ph * 1.6) * 0.06 * env;
+          armLz = -0.55 + Math.sin(ph * 1.6) * 0.10 * env;
+          armRz = 0.55 - Math.sin(ph * 1.6) * 0.10 * env;
           break;
-        case "spin":
-          upY += Math.sin(ph * 2.0) * 0.55 * env;
-          headY += Math.sin(ph * 2.0 + 0.5) * 0.10 * env;
+        case "cheer":
+          armLz = -0.55 + 2.40 * env;
+          armRz = 0.55 - 2.40 * env;
+          elbowL = -0.62 + 2.40 * env;
+          elbowR = 0.62 - 2.40 * env;
+          headX -= 0.12 * env;
           break;
       }
       if (m.t >= m.dur) this.playMotion("idle");
     }
 
     // 头/颈分层：转头更自然
-    neckY = headY * 0.34; neckX = headX * 0.28;
+    const neckY = headY * 0.34, neckX = headX * 0.28;
     headY -= neckY; headX -= neckX;
 
-    // 调试用：固定右臂姿态（无 UI 影响）
+    // 调试覆盖（世界角）
     if (this.debugArm) {
       if (this.debugArm.armRz !== undefined) armRz = this.debugArm.armRz;
-      if (this.debugArm.elbowX !== undefined) elbowR = this.debugArm.elbowX;
-      if (this.debugArm.wristY !== undefined) wristR = this.debugArm.wristY;
+      if (this.debugArm.elbowR !== undefined) elbowR = this.debugArm.elbowR;
+      if (this.debugArm.wristR !== undefined) wristR = this.debugArm.wristR;
     }
 
-    // 应用（平滑插值，消除瞬切）
+    // 躯干/颈/头/眼（局部，以 T-Pose 为基准）
     if (this.boneRest.upper_body) {
       this._slerpBone("upper_body", this.boneRest.upper_body.multiply(
         this._q(new B.Vector3(1, 0, 0), upX, new B.Vector3(0, 1, 0), upY, new B.Vector3(0, 0, 1), upZ)
@@ -670,24 +699,14 @@ class MmdStage {
     if (this.boneRest.right_eye) {
       this._slerpBone("right_eye", this.boneRest.right_eye.multiply(this._q(new B.Vector3(0, 1, 0), eyeX, new B.Vector3(1, 0, 0), eyeY)), dt, 0.04);
     }
-    if (this.boneRest.left_arm) {
-      this._slerpBone("left_arm", this.boneRest.left_arm.multiply(this._q(new B.Vector3(0, 0, 1), armLz, new B.Vector3(1, 0, 0), armLx)), dt, 0.10);
-    }
-    if (this.boneRest.right_arm) {
-      this._slerpBone("right_arm", this.boneRest.right_arm.multiply(this._q(new B.Vector3(0, 0, 1), armRz, new B.Vector3(1, 0, 0), armRx)), dt, 0.10);
-    }
-    if (this.boneRest.left_elbow) {
-      this._slerpBone("left_elbow", this.boneRest.left_elbow.multiply(this._q(new B.Vector3(1, 0, 0), elbowL)), dt, 0.10);
-    }
-    if (this.boneRest.right_elbow) {
-      this._slerpBone("right_elbow", this.boneRest.right_elbow.multiply(this._q(new B.Vector3(1, 0, 0), elbowR)), dt, 0.10);
-    }
-    if (this.boneRest.left_wrist) {
-      this._slerpBone("left_wrist", this.boneRest.left_wrist.multiply(this._q(new B.Vector3(0, 1, 0), wristL)), dt, 0.06);
-    }
-    if (this.boneRest.right_wrist) {
-      this._slerpBone("right_wrist", this.boneRest.right_wrist.multiply(this._q(new B.Vector3(0, 1, 0), wristR)), dt, 0.06);
-    }
+
+    // 手臂：世界空间（T-Pose 基准；Y 轴前摆 + Z 轴抬放，Y 轴转掌）
+    this._setBoneWorld("left_arm", this._q(new B.Vector3(0, 1, 0), armLy, new B.Vector3(0, 0, 1), armLz), dt, 0.12);
+    this._setBoneWorld("right_arm", this._q(new B.Vector3(0, 1, 0), armRy, new B.Vector3(0, 0, 1), armRz), dt, 0.12);
+    this._setBoneWorld("left_elbow", this._q(new B.Vector3(0, 1, 0), elbowLy, new B.Vector3(0, 0, 1), elbowL), dt, 0.10);
+    this._setBoneWorld("right_elbow", this._q(new B.Vector3(0, 1, 0), elbowRy, new B.Vector3(0, 0, 1), elbowR), dt, 0.10);
+    this._setBoneWorld("left_wrist", this._q(new B.Vector3(0, 1, 0), wristL), dt, 0.06);
+    this._setBoneWorld("right_wrist", this._q(new B.Vector3(0, 1, 0), wristR), dt, 0.06);
 
     // 眨眼 + 口型
     if (this.model && this.model.morph) {
@@ -878,8 +897,8 @@ function bindHUD() {
   });
   $("#btn-watch").addEventListener("click", () => sendChat("", true));
 
-  const MOTION_ORDER = ["wave", "nod", "shy", "think", "sway", "spin"];
-  const MOTION_LABEL = { wave: "挥手", nod: "点头", shy: "害羞", think: "思考", sway: "摇摆", spin: "转身" };
+  const MOTION_ORDER = ["wave", "nod", "shy", "think", "sway", "cheer"];
+  const MOTION_LABEL = { wave: "挥手", nod: "点头", shy: "害羞", think: "思考", sway: "摇摆", cheer: "欢呼" };
   let motionIdx = 0;
   $("#btn-motion").addEventListener("click", () => {
     const name = MOTION_ORDER[motionIdx++ % MOTION_ORDER.length];
