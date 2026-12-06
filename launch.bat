@@ -4,17 +4,20 @@ setlocal
 
 cd /d "%~dp0"
 
-REM ---- 0. 环境检查 ----
-where python >nul 2>&1 || (echo [错误] 未检测到 python，请先安装并加入 PATH。 & pause & exit /b 1)
-
-REM ---- 1. 选择解释器（优先虚拟环境，回退系统 Python）----
-set "PYTHON=python"
+REM ---- 1. 选择解释器：优先 .venv，其次 py -3，最后 python ----
+set "PYTHON="
 if exist ".venv\Scripts\python.exe" set "PYTHON=.venv\Scripts\python.exe"
+if not defined PYTHON ( where py >nul 2>&1 && set "PYTHON=py -3" )
+if not defined PYTHON ( where python >nul 2>&1 && set "PYTHON=python" )
+if not defined PYTHON (
+    echo [错误] 未找到 Python 解释器。请先运行 scripts\init_project.ps1 创建 .venv，或安装 Python 3.11/3.12。
+    pause
+    exit /b 1
+)
 
-REM ---- 2. 后台拉起后端（uvicorn）----
-REM 将 uvicorn 作为独立进程启动；PID 记录到 data\server.pid 便于退出时回收
-set "APP=backend.main:app"
-start "dafeiyu-backend" /min cmd /c ""%PYTHON%" -m uvicorn %APP% --host 127.0.0.1 --port 8765 > data\server.log 2>&1 & echo %errorlevel% > data\server.pid"
+REM ---- 2. 后台拉起 uvicorn（独立窗口，标题 dafeiyu-backend）----
+if not exist "data" mkdir "data"
+start "dafeiyu-backend" cmd /c "%PYTHON% -m uvicorn backend.main:app --host 127.0.0.1 --port 8765 > data\server.log 2>&1"
 
 REM ---- 3. 等待后端就绪（轮询 /health，最多 30 秒）----
 set "READY="
@@ -22,7 +25,7 @@ for /l %%i in (1,1,60) do (
     >nul 2>&1 curl -s "http://127.0.0.1:8765/health"
     if not errorlevel 1 (
         set "READY=1"
-        goto ready
+        goto :ready
     )
     timeout /t 0.5 /nobreak >nul
 )
@@ -33,11 +36,10 @@ if not defined READY (
     exit /b 1
 )
 
-REM ---- 4. 拉起 Edge App 竖屏窗 ----
-REM 窗口位置记忆：M1 固定 480x800 居中；后续版本可由前端 localStorage 回写并二次拉起传参
-set "URL=http://127.0.0.1:8765"
-start "dafeiyu" msedge --app=%URL% --window-size=480,800
+REM ---- 4. 拉起无框 Edge 竖屏窗（客户端 = 网址）----
+start "dafeiyu" msedge --app=http://127.0.0.1:8765 --window-size=480,800
 
-echo 大肥鱼已启动。关闭本窗口不会关闭程序。
-echo 退出后端：taskkill /F /PID (见 data\server.pid)
+echo 大肥鱼已启动（后端窗口标题：dafeiyu-backend）。
+echo 关闭后端：关闭 dafeiyu-backend 窗口，或执行：
+echo   taskkill /FI "WINDOWTITLE eq dafeiyu-backend"
 pause
