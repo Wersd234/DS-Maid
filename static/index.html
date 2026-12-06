@@ -628,22 +628,22 @@ class MmdStage {
     }
     this._animate(animDt);
     if (this.runtime) this.runtime.beforePhysics(dt);
-    // 待机姿势：在 VMD 手臂动画之后，把手臂覆盖为自然下垂外展，避免手卡进裙摆
-    if (this.vmdIsIdle) this._keepArmsDown(dt);
     this.scene.render();
     if (this.runtime) this.runtime.afterPhysics();
     this._fuseCheck();
   }
 
-  // 待机时覆盖手臂为自然下垂（手指仍由 pose.vmd 保持放松）
+  // 待机时覆盖手臂：双手自然垂放到身前围裙位置（手指仍由 pose.vmd 保持放松）
   _keepArmsDown(dt) {
-    const Y = new this.THREE.Vector3(0, 1, 0);
-    const Z = new this.THREE.Vector3(0, 0, 1);
-    // 左臂：Z 下放 0.35、Y 前摆 0.4；右臂镜像
-    this._setBoneWorld("left_arm", this._q(Y, -0.4, Z, -0.35), dt, 0.3);
-    this._setBoneWorld("right_arm", this._q(Y, 0.4, Z, 0.35), dt, 0.3);
-    this._setBoneWorld("left_elbow", this._q(Y, -0.4, Z, -0.35), dt, 0.3);
-    this._setBoneWorld("right_elbow", this._q(Y, 0.4, Z, 0.35), dt, 0.3);
+    const B = this.THREE;
+    const Z = new B.Vector3(0, 0, 1);
+    const X = new B.Vector3(1, 0, 0);
+    // 上臂：局部 Z 下放（左右对称、自然）
+    this._slerpBone("left_arm", this.boneRest.left_arm.multiply(this._q(Z, -0.45)), dt, 0.25);
+    this._slerpBone("right_arm", this.boneRest.right_arm.multiply(this._q(Z, 0.45)), dt, 0.25);
+    // 肘部：局部 X 前屈，把手带到身前围裙上
+    this._slerpBone("left_elbow", this.boneRest.left_elbow.multiply(this._q(X, -0.8)), dt, 0.25);
+    this._slerpBone("right_elbow", this.boneRest.right_elbow.multiply(this._q(X, -0.8)), dt, 0.25);
   }
 
   _resetPhysics() {
@@ -723,7 +723,7 @@ class MmdStage {
       this._slerpBone("right_eye", this.boneRest.right_eye.multiply(this._q(new B.Vector3(0, 1, 0), eyeX, new B.Vector3(1, 0, 0), eyeY)), dt, 0.04);
     }
 
-    // 手臂：自然下垂（局部 Z 轴浅 A-Pose，已验证自然；不碰肘/腕，避免翻腕/断臂）
+    // 手臂：自然下垂（局部 Z 轴浅 A-Pose；不碰肘/腕）
     if (this.boneRest.left_arm) {
       this._slerpBone("left_arm", this.boneRest.left_arm.multiply(this._q(new B.Vector3(0, 0, 1), -0.5)), dt, 0.10);
     }
@@ -968,9 +968,11 @@ async function boot() {
   if (state.mode === "3d") {
     try {
       await stage.init(state.pmxPath);
-      // 默认待机姿势：优先 pose.vmd / idle.vmd（让手指等回到自然姿态）
+      // 默认待机姿势：优先原神少女「初始站立静止」这类由作者摆好的站立动作
       const idleVmd =
-        state.motions.find((u) => /(pose|idle|stand|tachie|待机|站立)/i.test(u)) ||
+        state.motions.find((u) => u.includes("初始站立静止")) ||
+        state.motions.find((u) => /(静止|idle)/i.test(u)) ||
+        state.motions.find((u) => /(pose|stand|站立)/i.test(u)) ||
         state.motions[0];
       if (idleVmd) {
         try { await stage.playVmd(idleVmd, true); } catch (e) { console.warn("[vmd] 默认待机加载失败", e); }
