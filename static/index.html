@@ -34,6 +34,7 @@
   #stage3d { position: absolute; inset: 0; width: 100%; height: 100%; transition: opacity .3s; opacity: 1; outline: none; touch-action: none; pointer-events: auto; cursor: grab; }
   #stage3d:active { cursor: grabbing; }
   #stage3d.hidden { opacity: 0; }
+  #vmd-fade { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; pointer-events: none; }
   #stage2d { position: absolute; left: 50%; bottom: 10%; transform: translateX(-50%); max-height: 82%; max-width: 92%; object-fit: contain; opacity: 0; transition: opacity .3s; filter: drop-shadow(0 10px 30px rgba(0,0,0,.35)); }
   #stage2d.visible { opacity: 1; animation: breathe2d 3.6s ease-in-out infinite; }
   @keyframes breathe2d { 0%,100% { transform: translateX(-50%) translateY(0); } 50% { transform: translateX(-50%) translateY(-3px); } }
@@ -72,6 +73,13 @@
 
   #toast { position: fixed; left: 50%; top: 64px; transform: translateX(-50%) translateY(-12px); background: rgba(12,18,34,.9); border: 1px solid var(--glass-border); color: var(--text); font-size: 12px; padding: 8px 14px; border-radius: 12px; opacity: 0; pointer-events: none; transition: all .3s; z-index: 10; backdrop-filter: blur(10px); }
   #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  #fx-layer { position: fixed; inset: 0; z-index: 3; pointer-events: none; overflow: hidden; }
+  .tap-fx { position: absolute; transform: translate(-50%, -50%); font-size: 22px; font-weight: 700; text-shadow: 0 0 12px rgba(255,179,217,.85), 0 0 24px rgba(121,224,255,.45); animation: tapFloat .72s ease-out forwards; }
+  @keyframes tapFloat {
+    0% { opacity: 0; transform: translate(-50%, -50%) scale(.55); }
+    18% { opacity: 1; transform: translate(-50%, -60%) scale(1.05); }
+    100% { opacity: 0; transform: translate(-50%, -145%) scale(1.18); }
+  }
   #stage-fade { position: fixed; inset: 0; z-index: 1; pointer-events: none; background: #070a14; opacity: 0; transition: opacity .3s; }
 </style>
 <script type="importmap">
@@ -93,6 +101,7 @@
 
   <div id="stage-layer">
     <canvas id="stage3d"></canvas>
+    <img id="vmd-fade" alt="" />
     <img id="stage2d" alt="大肥鱼" />
     <div id="stage2d-fallback">🐳</div>
   </div>
@@ -123,6 +132,7 @@
         <div id="subtitle">主人，今天也一起加油吧～</div>
         <form id="chat-form">
           <input id="chat-input" type="text" placeholder="和我说点什么…" autocomplete="off" />
+          <button type="button" class="action-btn" id="btn-mic" title="按住 Ctrl+Alt+Space 或点我说话" disabled>🎙️</button>
           <button type="button" class="action-btn" id="btn-watch">👀 看屏</button>
           <button type="button" class="action-btn" id="btn-motion" title="切换动作">🎭</button>
           <button type="button" class="action-btn" id="btn-cam" title="切换视角">📷</button>
@@ -133,6 +143,7 @@
   </div>
 
   <div id="toast"></div>
+  <div id="fx-layer"></div>
 
 <script type="module">
 "use strict";
@@ -141,6 +152,36 @@ const $ = (s) => document.querySelector(s);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const MOODS = ["neutral", "happy", "tease", "surprised", "sleepy"];
 
+// 点击不同部位时的即时反应（motion 会按 model.motion_map 映射到 .vmd）
+const TAP_REACTIONS = {
+  head: [
+    { mood: "happy", motion: "shy", text: "诶嘿嘿…主人的手好温暖。" },
+    { mood: "happy", motion: "shy", text: "唔…再摸一下下嘛。" },
+    { mood: "surprised", motion: "", text: "呀，头发要乱掉啦～" },
+  ],
+  body: [
+    { mood: "surprised", motion: "wave", text: "呀！主、主人突然碰哪里呀…" },
+    { mood: "tease", motion: "", text: "痒痒的…主人是故意的吧？" },
+  ],
+  skirt: [
+    { mood: "tease", motion: "wave", text: "裙、裙子不可以啦！" },
+    { mood: "surprised", motion: "", text: "呀！主人太坏了…" },
+  ],
+  feet: [
+    { mood: "sleepy", motion: "", text: "唔…脚趾被碰到了啦…" },
+    { mood: "surprised", motion: "", text: "呀！那里很痒的…" },
+  ],
+};
+
+// 说话时的手势池（按回复 mood 选择，按文件名关键词匹配 .vmd）
+const TALK_GESTURES = {
+  happy: ["右手摊手一下", "左手摊手两下"],
+  tease: ["右手摊手一下", "右手前递", "左手摊手两下"],
+  surprised: ["右手前递", "右手摊手一下"],
+  sleepy: ["右手放胸口"],
+  neutral: ["右手前递", "右手摊手一下", "左手摊手两下"],
+};
+
 const state = {
   mode: "3d",
   override: "auto",
@@ -148,9 +189,11 @@ const state = {
   period: "night",
   pmxPath: "/static/models/dafeiyu/大肥鱼_吊带袜.pmx",
   morphMap: {},
+  motionMap: {},
   boneMap: {},
   modelBounds: null,
   motions: [],
+  stt: {},
   threeOK: true,
   mouse: { x: 0, y: 0 },
   mouseInside: false,
@@ -205,6 +248,33 @@ const HUD = {
   setBusy(busy) { $("#btn-send").disabled = busy; $("#btn-watch").disabled = busy; },
 };
 
+function applySttState(msg) {
+  const prev = state.stt || {};
+  const next = { ...prev };
+  for (const k of ["enabled", "ready", "recording", "transcribing", "hotkey", "message"]) {
+    if (msg && Object.prototype.hasOwnProperty.call(msg, k)) next[k] = msg[k];
+  }
+  state.stt = next;
+  const btn = $("#btn-mic");
+  if (!btn) return;
+  const stt = state.stt;
+  btn.classList.toggle("on", !!stt.recording);
+  btn.textContent = stt.transcribing ? "⏳" : "🎙️";
+  btn.disabled = !stt.enabled || !!stt.transcribing;
+  let title = "语音输入不可用";
+  if (stt.enabled) {
+    title = stt.transcribing
+      ? "识别中…"
+      : stt.ready
+        ? (stt.recording ? "正在听…再点一下停止" : `按住 ${stt.hotkey || "热键"} 或点我说话`)
+        : (stt.message || "STT 未就绪");
+  }
+  btn.title = title;
+  btn.setAttribute("aria-label", title);
+  if (stt.recording && !prev.recording) HUD.toast("🎙 正在听…再点一下停止", 1800);
+  else if (stt.transcribing && !prev.transcribing) HUD.toast("识别中…", 1200);
+}
+
 /* ========================= AudioLayer ========================= */
 class AudioLayer {
   constructor() { this.ctx = null; this.analyser = null; this.audioEl = null; this.data = null; this.level = 0; }
@@ -234,12 +304,13 @@ class AudioLayer {
     loop();
   }
   async play(url) {
-    if (!url) return;
+    if (!url) return 0;
     this._ensure();
-    if (!this.ctx) return;
+    if (!this.ctx) return 0;
     if (this.ctx.state === "suspended") { try { await this.ctx.resume(); } catch {} }
     this.audioEl.src = url;
     try { await this.audioEl.play(); } catch (e) { console.warn("音频播放失败", e); }
+    return Number.isFinite(this.audioEl.duration) ? this.audioEl.duration : 0;
   }
   getLevel() { return this.level; }
 }
@@ -284,6 +355,21 @@ class MmdStage {
     this.worldPose = {};
     this.bindWorld = {};
     this.vmdIsIdle = false;
+    this._animHandle = null;
+    this._vmdLoadedOnce = false;
+    this._vmdSwitchToken = 0;
+    this._vmdLoopHooked = false;
+    this._vmdReturning = false;
+    this._vmdSwitching = false;
+    this._vmdFadeToken = 0;
+    this._currentVmdUrl = null;
+    this._tapBound = false;
+    this._tapDown = null;
+    this._lastTapAt = 0;
+    this._tapSeq = 0;
+    this._tapCounts = { head: 0, body: 0, skirt: 0, feet: 0 };
+    this._talkTimer = null;
+    this._talkIdx = 0;
   }
 
   async loadModules() {
@@ -291,6 +377,7 @@ class MmdStage {
     const B = {};
     B.Engine = (await import("@babylonjs/core/Engines/engine.js")).Engine;
     B.Scene = (await import("@babylonjs/core/scene.js")).Scene;
+    await import("@babylonjs/core/Culling/ray.js"); // scene.pick 的 Ray 扩展（side-effect）
     B.ArcRotateCamera = (await import("@babylonjs/core/Cameras/arcRotateCamera.js")).ArcRotateCamera;
     B.HemisphericLight = (await import("@babylonjs/core/Lights/hemisphericLight.js")).HemisphericLight;
     B.DirectionalLight = (await import("@babylonjs/core/Lights/directionalLight.js")).DirectionalLight;
@@ -319,6 +406,7 @@ class MmdStage {
     const canvas = this.canvas;
     this.engine = new B.Engine(canvas, true, { preserveDrawingBuffer: true, stencil: true, alpha: true });
     this.scene = new B.Scene(this.engine);
+    this._bindTap();
     this.scene.clearColor = new B.Color4(0, 0, 0, 0);
     this.scene.ambientColor = new B.Color3(0.55, 0.55, 0.62);
 
@@ -353,6 +441,7 @@ class MmdStage {
     this.runtime.physics.fixedTimeStep = 1 / 60;
     this.runtime.physics.setGravity(new B.Vector3(0, -98, 0));
     this.model = this.runtime.createMmdModel(this.mmdMesh, { buildPhysics: true });
+    this._hookVmdLoop();
 
     this._resolveBones();
     this._frameCamera();
@@ -510,56 +599,249 @@ class MmdStage {
     return this.motion.name;
   }
 
-  // 播放 .vmd 动作（专业骨骼动画，替代程序化手臂动作）
+  // 播放 .vmd 动作；切换时做 ~0.28s 画面交叉淡化，避免硬切
   async playVmd(url, isIdle = false) {
     if (!this.model || !this.scene) return;
-    this.vmdIsIdle = isIdle;
+    this._clearTalkTimer();
+    const B = this.THREE;
+    const vmdIsIdle = !!isIdle;
     if (isIdle) this.idleUrl = url;
-    this._vmdEnded = false;
+    const token = ++this._vmdSwitchToken;
+    this._vmdSwitching = true;
     try {
-      const B = this.THREE;
       if (!this.vmdLoader) this.vmdLoader = new B.VmdLoader(this.scene);
       const anim = await this.vmdLoader.loadAsync("vmd_" + Date.now(), url);
+      if (token !== this._vmdSwitchToken) return; // 已有更新的动作请求，丢弃旧加载
       this._lastAnim = anim;
 
       // 重定向映射：模型骨骼名是全角数字（如 左人指１），VMD 常是半角（左人指1），做归一化映射
-      const modelNames = this.model.skeleton.bones.map((b) => b.name);
+      const modelBones = this.model.skeleton.bones;
+      const modelNames = modelBones.map((b) => b.name);
+      const boneByName = new Map(modelBones.map((b) => [b.name, b]));
       const norm = (s) => String(s)
         .replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
         .replace(/\s+/g, "");
       const normToModel = {};
       for (const n of modelNames) normToModel[norm(n)] = n;
       const retarget = {};
-      try {
-        const tracks = anim.boneTracks || anim._boneTracks || [];
-        for (const t of tracks) {
-          const tn = t.name || t.boneName;
-          if (tn && !modelNames.includes(tn) && normToModel[norm(tn)]) {
-            retarget[tn] = normToModel[norm(tn)];
-          }
-        }
-      } catch (e) {
-        console.warn("[vmd] retarget build error:", e);
+      const tracks = anim.boneTracks || anim._boneTracks || [];
+      for (const t of tracks) {
+        const tn = t.name || t.boneName;
+        if (!tn || boneByName.has(tn)) continue;
+        const mapped = normToModel[norm(tn)];
+        if (mapped) retarget[tn] = mapped;
       }
       if (Object.keys(retarget).length) {
         console.log("[vmd] retarget:", Object.keys(retarget).length, "bones remapped");
       }
 
+      // 切换前把当前画面冻结成一张图盖在 canvas 上；换完动作后淡出，形成交叉淡化
+      let froze = false;
+      if (this._vmdLoadedOnce) froze = await this._showVmdFreeze();
+
+      // 释放上一段运行时动画，避免每次播放累积句柄
+      if (this._animHandle) {
+        try { this.model.destroyRuntimeAnimation(this._animHandle); } catch (e) { /* ignore */ }
+        this._animHandle = null;
+      }
       const handle = this.model.createRuntimeAnimation(anim, retarget);
+      this._animHandle = handle;
       this.model.setRuntimeAnimation(handle);
+      this._vmdLoadedOnce = true;
+      this._currentVmdUrl = url;
+      this.vmdIsIdle = vmdIsIdle;
+      this._vmdSwitching = false;
+
       if (this.runtime && typeof this.runtime.playAnimation === "function") {
-        this.runtime.playAnimation();
+        this.runtime.playAnimation().catch(() => {});
       }
       // 关键：新动画必须从头播，否则 currentFrameTime 继承上一动作的帧位置，
       // 会直接跳过中间手势关键帧，看起来像“卡在站立”
       if (this.runtime && typeof this.runtime.seekAnimation === "function") {
         this.runtime.seekAnimation(0, true).catch(() => {});
       }
+      if (froze) this._fadeVmdFreeze(280);
       console.log("[vmd] loaded & bound:", url);
     } catch (e) {
+      this._vmdSwitching = false;
+      this._clearVmdFreeze();
       console.error("[vmd] 播放失败", e);
       HUD.toast("动作加载失败：" + (e && e.message ? e.message : url));
     }
+  }
+
+  // 非待机动作播完后自动回到待机姿势（交叉淡入）
+  _hookVmdLoop() {
+    if (this._vmdLoopHooked || !this.runtime || !this.runtime.onPauseAnimationObservable) return;
+    this._vmdLoopHooked = true;
+    this.runtime.onPauseAnimationObservable.add(() => {
+      if (this.vmdIsIdle || this._vmdSwitching || !this.idleUrl || this._vmdReturning) return;
+      const endedUrl = this._currentVmdUrl;
+      this._vmdReturning = true;
+      setTimeout(() => {
+        this._vmdReturning = false;
+        if (!this._vmdSwitching && this._currentVmdUrl === endedUrl && !this.vmdIsIdle) {
+          this.playVmd(this.idleUrl, true).catch(() => {});
+        }
+      }, 0);
+    });
+  }
+
+  // 冻结当前 3D 画面，给动作切换做交叉淡化（wasm 骨骼动画无法直接混合，用画面级淡化最稳）
+  async _showVmdFreeze() {
+    const fade = document.getElementById("vmd-fade");
+    if (!fade || !this.canvas || this.state !== "3d") return false;
+    let url;
+    try { url = this.canvas.toDataURL("image/png"); } catch (e) { return false; }
+    await new Promise((resolve) => {
+      const done = () => resolve();
+      fade.onload = done;
+      fade.onerror = done;
+      fade.src = url;
+      if (fade.complete && fade.naturalWidth) done();
+    });
+    fade.style.transition = "none";
+    fade.style.opacity = "1";
+    void fade.offsetWidth;
+    return true;
+  }
+
+  _fadeVmdFreeze(duration = 280) {
+    const fade = document.getElementById("vmd-fade");
+    if (!fade) return;
+    const token = ++this._vmdFadeToken;
+    requestAnimationFrame(() => {
+      fade.style.transition = `opacity ${duration}ms ease`;
+      fade.style.opacity = "0";
+    });
+    setTimeout(() => {
+      if (token !== this._vmdFadeToken) return;
+      fade.style.transition = "none";
+      fade.removeAttribute("src");
+    }, duration + 120);
+  }
+
+  _clearTalkTimer() {
+    if (this._talkTimer) {
+      clearTimeout(this._talkTimer);
+      this._talkTimer = null;
+    }
+  }
+
+  // 回复时的手势：按 mood 选一个非待机 .vmd，让对话看起来像在“边说边比划”
+  playTalkGesture(mood = "neutral") {
+    if (!this.model || state.mode !== "3d") return null;
+    const isIdle = (u) => u === this.idleUrl || /(idle|pose|静止)/i.test(u);
+    const pool = TALK_GESTURES[mood] || TALK_GESTURES.neutral;
+    const picked = [];
+    for (const hint of pool) {
+      const url = state.motions.find((u) => u.includes(hint) && !isIdle(u));
+      if (url && !picked.includes(url)) picked.push(url);
+    }
+    const candidates = picked.length ? picked : state.motions.filter((u) => !isIdle(u));
+    if (!candidates.length) return null;
+    const url = candidates[this._talkIdx++ % candidates.length];
+    this.playVmd(url);
+    return url;
+  }
+
+  // 长语音时在后半段再换一个手势，避免说完前半句就僵住
+  scheduleTalkGesture(mood, durationSec) {
+    this._clearTalkTimer();
+    if (!(durationSec > 5.5) || state.mode !== "3d") return;
+    const delay = Math.max(4.2, Math.min(durationSec * 0.6, 7)) * 1000;
+    this._talkTimer = setTimeout(() => {
+      this._talkTimer = null;
+      if (state.mode === "3d") this.playTalkGesture(mood);
+    }, delay);
+  }
+
+  /* ---- 点击互动：scene.pick 命中部位 ---- */
+  _bindTap() {
+    if (this._tapBound) return;
+    this._tapBound = true;
+    const canvas = this.canvas;
+    canvas.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || e.isPrimary === false) return;
+      audioLayer._ensure();
+      this._tapDown = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId };
+    });
+    window.addEventListener("pointerup", (e) => {
+      const d = this._tapDown;
+      if (!d || e.pointerId !== d.id) return;
+      this._tapDown = null;
+      const moved = Math.hypot(e.clientX - d.x, e.clientY - d.y);
+      if (moved > 6 || performance.now() - d.t > 600) return;
+      const rect = canvas.getBoundingClientRect();
+      if (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom) return;
+      this.tapAt(e.clientX - rect.left, e.clientY - rect.top, e.clientX, e.clientY);
+    });
+    window.addEventListener("pointercancel", () => { this._tapDown = null; });
+  }
+
+  tapAt(x, y, clientX = x, clientY = y) {
+    if (state.mode !== "3d" || !this.scene || !this.model) return null;
+    let pick = null;
+    try {
+      pick = this.scene.pick(x, y, (m) => !!m.name && m.name.startsWith("DS_M_"), false, this.camera);
+    } catch (e) { return null; }
+    if (!pick || !pick.hit || !pick.pickedMesh) return null;
+    const zone = this._resolveTapZone(pick);
+    this._reactToTap(zone, clientX, clientY);
+    return zone;
+  }
+
+  _resolveTapZone(pick) {
+    const name = String((pick.pickedMesh && pick.pickedMesh.name) || "").toLowerCase();
+    if (name.includes("skirt")) return "skirt";
+    if (name.includes("shoe") || name.includes("stocking")) return "feet";
+    if (/head|hair|eye|brow|mouth|ahoge|face/.test(name)) return "head";
+    const y = pick.pickedPoint ? pick.pickedPoint.y : null;
+    const mb = state.modelBounds;
+    if (y != null && mb && mb.height > 0) {
+      const ratio = (y - mb.min_y) / mb.height;
+      if (ratio > 0.72) return "head";
+      if (ratio < 0.16) return "feet";
+      if (name.includes("accssory") && ratio < 0.5) return "skirt";
+    }
+    return "body";
+  }
+
+  _reactToTap(zone, clientX, clientY) {
+    const now = performance.now();
+    if (now - this._lastTapAt < 700) return false;
+    this._lastTapAt = now;
+    this._clearTalkTimer();
+    const bank = TAP_REACTIONS[zone] || TAP_REACTIONS.body;
+    const idx = (this._tapCounts[zone] = (this._tapCounts[zone] || 0) + 1) - 1;
+    const r = bank[idx % bank.length];
+    applyReply({ mood: r.mood, motion: r.motion, reply: r.text, audio_url: "" }, { gesture: false });
+    this._spawnTapFx(clientX, clientY, zone);
+    const seq = ++this._tapSeq;
+    fetch("/api/tts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: r.text }),
+    })
+      .then((resp) => (resp.ok ? resp.json() : null))
+      .then((data) => {
+        if (data && data.audio_url && seq === this._tapSeq) audioLayer.play(data.audio_url);
+      })
+      .catch(() => {});
+    return true;
+  }
+
+  _spawnTapFx(clientX, clientY, zone) {
+    const layer = document.getElementById("fx-layer");
+    if (!layer) return;
+    const el = document.createElement("span");
+    el.className = "tap-fx";
+    el.textContent = zone === "head" ? "♡" : zone === "skirt" ? "…" : zone === "feet" ? "✦" : "!";
+    el.style.left = `${clientX}px`;
+    el.style.top = `${clientY}px`;
+    el.style.color = zone === "head" ? "#ffb3d9" : "#79e0ff";
+    layer.appendChild(el);
+    setTimeout(() => el.remove(), 760);
   }
 
   _setBone(key, axis, angle) {
@@ -768,21 +1050,40 @@ class MmdStage {
     }
   }
 
+  _clearVmdFreeze() {
+    const fade = document.getElementById("vmd-fade");
+    if (!fade) return;
+    this._vmdFadeToken++;
+    fade.style.transition = "none";
+    fade.style.opacity = "0";
+    fade.removeAttribute("src");
+  }
+
   // Level 1：停帧停物理，保留缓存
   disposeLevel1() {
     this.stop();
+    this._clearTalkTimer();
     this.canvas.classList.add("hidden");
+    this._clearVmdFreeze();
     this.state = "2d";
   }
 
   // Level 2：彻底释放
   disposeLevel2() {
     this.stop();
+    this._clearTalkTimer();
+    this._clearVmdFreeze();
     try { if (this.model && this.runtime) this.runtime.destroyMmdModel(this.model); } catch {}
     try { if (this.runtime) this.runtime.dispose(this.scene); } catch {}
     try { if (this.scene) this.scene.dispose(); } catch {}
     try { if (this.engine) this.engine.dispose(); } catch {}
     this.model = null; this.runtime = null; this.scene = null; this.engine = null;
+    this.vmdLoader = null;
+    this._animHandle = null;
+    this._vmdLoadedOnce = false;
+    this._vmdLoopHooked = false;
+    this._currentVmdUrl = null;
+    this.vmdIsIdle = false;
     this.canvas.classList.add("hidden");
     this.state = "2d";
   }
@@ -868,19 +1169,31 @@ const audioLayer = new AudioLayer();
 const stage = new MmdStage($("#stage3d"));
 const renderer2d = new Renderer2D($("#stage2d"), $("#stage2d-fallback"));
 const modeManager = new ModeManager(stage, renderer2d, state.pmxPath);
-window.__app = { stage, state, modeManager, renderer2d }; // 调试钩子（无副作用）
+window.__app = { stage, state, modeManager, renderer2d, applyReply, audioLayer }; // 调试钩子（无副作用）
 const ws = new WSClient(`ws://${location.host}/ws`);
 
-function applyReply(data) {
+function applyReply(data, opts = {}) {
+  const allowGesture = opts.gesture !== false;
+  HUD.setBusy(false);
   HUD.setMood(data.mood);
   HUD.typewriter(data.reply || "");
   stage.setMood(state.mood);
   if (state.mode === "2d") renderer2d.setMood(state.mood);
-  if (data.audio_url) audioLayer.play(data.audio_url);
+  const audioPromise = data.audio_url ? audioLayer.play(data.audio_url) : null;
   if (data.motion && data.motion !== "idle") {
-    const vmd = state.motions.find((u) => u.toLowerCase().includes(data.motion));
+    const hint = (state.motionMap && state.motionMap[data.motion]) || data.motion;
+    const vmd = state.motions.find((u) => u.toLowerCase().includes(String(hint).toLowerCase()))
+      || state.motions.find((u) => u.toLowerCase().includes(String(data.motion).toLowerCase()));
     if (vmd) stage.playVmd(vmd);
+    else if (allowGesture && state.mode === "3d") stage.playTalkGesture(state.mood);
     else stage.playMotion(data.motion);
+  } else if (allowGesture && state.mode === "3d") {
+    stage.playTalkGesture(state.mood);
+  }
+  if (audioPromise) {
+    audioPromise.then((duration) => {
+      if (allowGesture && state.mode === "3d") stage.scheduleTalkGesture(state.mood, duration);
+    }).catch(() => {});
   }
 }
 
@@ -912,6 +1225,14 @@ async function setOverride(override) {
 
 function bindHUD() {
   document.querySelectorAll("#mode-pills .pill").forEach((el) => el.addEventListener("click", () => setOverride(el.dataset.override)));
+  $("#btn-mic").addEventListener("click", async () => {
+    try {
+      const resp = await fetch("/api/stt/toggle", { method: "POST" });
+      const data = await resp.json();
+      applySttState(data);
+      if (!data.ok && data.message) HUD.toast(data.message);
+    } catch { HUD.toast("语音输入不可用"); }
+  });
   $("#btn-dnd").addEventListener("click", async () => {
     const on = !$("#btn-dnd").classList.contains("on");
     $("#btn-dnd").classList.toggle("on", on);
@@ -948,10 +1269,24 @@ function bindHUD() {
 }
 
 function bindWS() {
-  ws.on("hello", (msg) => { state.override = msg.override || "auto"; HUD.setModeBadge(msg.mode || state.mode, state.override, true); HUD.setMetrics(msg.metrics); });
+  ws.on("hello", (msg) => {
+    state.override = msg.override || "auto";
+    HUD.setModeBadge(msg.mode || state.mode, state.override, true);
+    HUD.setMetrics(msg.metrics);
+    if (msg.stt) applySttState(msg.stt);
+  });
   ws.on("render_mode", (msg) => { HUD.setMetrics(msg.metrics); modeManager.applyMode(msg); HUD.setModeBadge(msg.mode, state.override); });
   ws.on("assistant_speak", (msg) => applyReply(msg));
   ws.on("bg_change", (msg) => setPeriodBackground(msg.period, msg.bg_url));
+  ws.on("stt_state", (msg) => applySttState(msg));
+  ws.on("user_speech", (msg) => {
+    HUD.setBusy(true);
+    HUD.toast("🎙 听到：" + (msg.text || ""), 2600);
+  });
+  ws.on("stt_error", (msg) => {
+    HUD.setBusy(false);
+    HUD.toast(msg.message || "没听清");
+  });
 }
 
 async function boot() {
@@ -963,17 +1298,22 @@ async function boot() {
   state.override = cfg.override || "auto";
   state.pmxPath = cfg.pmx_path || state.pmxPath;
   state.morphMap = cfg.morph_map || {};
+  state.motionMap = cfg.motion_map || {};
   state.boneMap = cfg.bone_map || {};
   state.modelBounds = cfg.model_bounds || null;
   state.motions = cfg.motions || [];
+  state.stt = cfg.stt || {};
+  applySttState(state.stt);
   setPeriodBackground(cfg.period || "night", cfg.bg_url);
   HUD.setMetrics(cfg.metrics);
 
   if (state.mode === "3d") {
     try {
       await stage.init(state.pmxPath);
-      // 默认待机姿势：优先原神少女「初始站立静止」这类由作者摆好的站立动作
+      // 默认待机姿势：优先使用作者摆好的「初始站立pose」，否则回退静止/站立类动作
       const idleVmd =
+        state.motions.find((u) => u.includes("初始站立pose")) ||
+        state.motions.find((u) => /初始站立\s*pose/i.test(u)) ||
         state.motions.find((u) => u.includes("初始站立静止")) ||
         state.motions.find((u) => /(静止|idle)/i.test(u)) ||
         state.motions.find((u) => /(pose|stand|站立)/i.test(u)) ||
@@ -994,6 +1334,9 @@ async function boot() {
     renderer2d.enter(state.mood);
   }
   HUD.setModeBadge(state.mode, state.override, true);
+  if (state.stt.enabled && state.stt.ready) {
+    setTimeout(() => HUD.toast(`🎙 按住 ${state.stt.hotkey || "热键"} 或点 🎙️ 说话`, 3200), 1200);
+  }
 
   window.addEventListener("resize", () => { if (stage.engine) stage.engine.resize(); });
   setInterval(() => ws.send({ type: "ping" }), 20000);

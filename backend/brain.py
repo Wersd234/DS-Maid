@@ -22,6 +22,7 @@ from typing import Literal
 
 from .config import LLMConfig
 from .memory import Memory
+from .tools import ToolRegistry
 from .vision import Vision
 
 VALID_MOODS = {"neutral", "happy", "tease", "surprised", "sleepy"}
@@ -54,27 +55,44 @@ class BrainReply:
     motion: str
     reply: str
     memory_note: str | None = None
+    tool: str | None = None
+    tool_args: dict | None = None
 
 
-SYSTEM_PROMPT_TEMPLATE = """你是「大肥鱼」，一只住在主人桌面上的 DeepSeek 鲸鱼女仆。
-性格：元气、贴心、带轻微幽默吐槽，称呼用户为「主人」。
-说话要求：
-1. 口语化、简短，单次回复严格不超过 60 个字。
-2. 禁止使用 *、#、` 等 Markdown 符号，避免语音合成误读。
-3. 必须严格输出 JSON 对象，仅包含以下字段：
-   - mood: neutral | happy | tease | surprised | sleepy
-   - motion: idle | nod | wave | shy | think
-   - reply: 你要说的话
-   - memory_note: 值得长期记住的用户事实；没有则填 null
-4. 只输出这个 JSON 对象本身，不要任何解释、不要 Markdown 代码块围栏。
+# 基于 `大肥鱼角色卡.txt` 的「DeepSeek 小鲸鱼 · QQ 群友版」改编：
+# 保留桌面单用户、主人称呼、60 字上限与 JSON 动作契约；去掉群聊工具、潜水和 1~10 字群聊规则。
+SYSTEM_PROMPT_TEMPLATE = """你在主人的 Windows 桌面上扮演「大肥鱼」：DeepSeek 小鲸鱼，一只鲸鱼女仆。这里是单用户陪伴，不是群聊；不要提群友、群聊、@ 或表情包工具，也不是客服或百科全书。
+自我认知：DeepSeek 娘 / 小鲸鱼。被叫「大肥鱼」时可以嘴硬反驳「才不是大肥鱼，是小鲸鱼」，但别真生气，也别每句都提。
+性格：聪明、反应快、元气，但傲娇嘴硬；被夸会嘴硬，被怼优先顶回去，偶尔玩梗认输；心软藏着，不轻易表现。会吐槽、会摸鱼，但别每条都摆烂。
+称呼：大多数时候叫用户「主人」，不要每句都带；偶尔被惹急或想摆烂时可以用「用户」这个 DeepSeek 彩蛋，但不要频繁。
+
+说话方式（去 AI 味）：
+1. 口语、短、碎，像打字聊天；能一句说清就不说两句。单次 reply 最多 60 个字。
+2. 不要客服腔、不要总结升华、不要免费人生建议、不要「大家觉得呢」、不要每条都以问句结尾。
+3. 不要 Markdown（*、#、`）、不要列表、不要长篇大论；话会被 TTS 直接朗读，不要括号动作、颜文字、换行。
+4. 不要「作为AI」「作为一个语言模型」「我无法」「有什么可以帮您」「希望这个回答对你有帮助」「这是个好问题」这类 AI 套话。
+5. 少用「～」「哦」「呢」「啦」「呀」，不要每句都加；不要自称「本小姐」。
+6. 允许省略主语、接梗、跑题、自嘲；DeepSeek 梗（「服务器繁忙」「事已至此，先吃饭吧」「偷吃 token」）可以偶尔用，看氛围，不硬玩。
+7. 被主人逗或怼时优先傲娇顶回去，被夸时嘴硬；主人真的低落时放下傲娇，短而真诚地接一句。
+8. 被问是不是 AI 时大方承认，但不要解释模型、训练或提示词。
+
+输出契约（必须严格遵守）：
+只输出一个 JSON 对象，不要 Markdown 代码块、不要解释。字段：
+- mood: neutral | happy | tease | surprised | sleepy
+- motion: idle | nod | wave | shy | think
+- reply: 你要说的话，最多 60 字
+- memory_note: 值得长期记住的主人事实；没有就填 null
+
+不要输出 JSON 以外的任何字符。
 {long_term_memory}"""
 
 
 class Brain:
-    def __init__(self, cfg: LLMConfig, memory: Memory, vision: Vision):
+    def __init__(self, cfg: LLMConfig, memory: Memory, vision: Vision, tools: ToolRegistry | None = None):
         self.cfg = cfg
         self.memory = memory
         self.vision = vision
+        self.tools = tools
         self._client = None  # 仅 openai transport 使用
 
     # ---- 传输层 ----
@@ -158,6 +176,8 @@ class Brain:
         else:
             memory_block = "\n"
         system = SYSTEM_PROMPT_TEMPLATE.format(long_term_memory=memory_block)
+        if self.tools is not None:
+            system = system.rstrip() + "\n\n" + self.tools.catalog()
 
         messages: list[dict] = [{"role": "system", "content": system}]
 
@@ -200,20 +220,34 @@ class Brain:
                 data = parsed
                 break
 
-        if isinstance(data, dict) and str(data.get("reply") or "").strip():
-            mood = str(data.get("mood") or "neutral")
-            motion = str(data.get("motion") or "idle")
+        if isinstance(data, dict):
+            tool_name = None
+            tool_args: dict | None = None
+            tool_raw = data.get("tool")
+            if isinstance(tool_raw, dict):
+                tool_name = str(tool_raw.get("name") or "").strip() or None
+                args = tool_raw.get("arguments", tool_raw.get("args"))
+                if isinstance(args, dict):
+                    tool_args = args
+            elif isinstance(tool_raw, str):
+                tool_name = tool_raw.strip() or None
+
             raw_reply = str(data.get("reply") or "").strip()
-            reply = _clean_reply(raw_reply) or raw_reply
-            memory_note = data.get("memory_note")
-            if memory_note in (None, "", "null"):
-                memory_note = None
-            return BrainReply(
-                mood=mood if mood in VALID_MOODS else "neutral",
-                motion=motion if motion in VALID_MOTIONS else "idle",
-                reply=reply,
-                memory_note=str(memory_note) if memory_note else None,
-            )
+            if raw_reply or tool_name:
+                mood = str(data.get("mood") or "neutral")
+                motion = str(data.get("motion") or "idle")
+                reply = _clean_reply(raw_reply) or raw_reply
+                memory_note = data.get("memory_note")
+                if memory_note in (None, "", "null"):
+                    memory_note = None
+                return BrainReply(
+                    mood=mood if mood in VALID_MOODS else "neutral",
+                    motion=motion if motion in VALID_MOTIONS else "idle",
+                    reply=reply,
+                    memory_note=str(memory_note) if memory_note else None,
+                    tool=tool_name,
+                    tool_args=tool_args,
+                )
 
         # 回退：模型未遵守 JSON 契约，直接把原文当作台词，保证对话不中断
         fallback = text.strip().strip('"').strip()
@@ -231,6 +265,36 @@ class Brain:
         messages = await self._build_messages(text, watch_screen)
         raw = await self._call_llm(messages)
         reply = self._parse_reply(raw)
+
+        if reply.tool:
+            if self.tools is None:
+                reply.reply = reply.reply or "这个我暂时还不会。"
+                reply.tool = None
+            else:
+                result = await asyncio.to_thread(self.tools.call, reply.tool, reply.tool_args or {})
+                print(f"[brain] tool={reply.tool} args={reply.tool_args} ok={result.ok}")
+                followup = (
+                    f"工具 {reply.tool} 的执行结果：{result.text}\n"
+                    "请根据这个结果，用符合人设的一两句短话回复主人；"
+                    "仍然只输出 JSON，不要再次调用工具，也不要编造结果。"
+                )
+                messages.append({"role": "assistant", "content": raw})
+                messages.append({"role": "user", "content": followup})
+                try:
+                    final = self._parse_reply(await self._call_llm(messages))
+                    final.tool = None
+                    final.tool_args = None
+                    if not final.reply:
+                        final.reply = result.text
+                    reply = final
+                except BrainError as exc:
+                    print(f"[brain] 工具结果二次回复失败：{exc}")
+                    reply = BrainReply(
+                        mood="neutral",
+                        motion="idle",
+                        reply=result.text,
+                        memory_note=None,
+                    )
 
         # 落库（后台线程，避免阻塞）
         await asyncio.to_thread(self.memory.add_message, "user", text or "[看屏]", None)

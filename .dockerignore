@@ -16,6 +16,7 @@ static/audio/*
 static/sprites/2d/*.png
 
 # 大体积资产（由用户挂载 volume 提供，避免打进镜像）
+models/stt/
 static/models/*.vrm
 static/models/*.vrma
 static/models/PLACEHOLDER.txt

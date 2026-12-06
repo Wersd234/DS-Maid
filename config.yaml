@@ -18,6 +18,10 @@ model:
     surprised: "びっくり"
     sleepy: "困る"
     angry: "怒り"
+  # 抽象 motion（英文）→ static/motions 下 .vmd 文件名关键词；未命中则回退程序化头部动作
+  motion_map:
+    wave: "右手摊手一下"
+    shy: "右手放胸口"
   bone_map:
     head: "頭"
     neck: "首"
@@ -63,5 +67,21 @@ vision:
 voice:
   tts_provider: "edge_tts"
   edge_voice: "zh-CN-XiaoyiNeural"
-  stt_enabled: false
-  ptt_hotkey: "ctrl+alt+space"
+
+stt:
+  enabled: true
+  # SenseVoice int8（中英日韩粤），模型目录相对项目根目录
+  model_dir: "models/stt/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17"
+  model_file: "model.int8.onnx"
+  tokens_file: "tokens.txt"
+  sample_rate: 16000
+  num_threads: 2
+  language: "zh"
+  use_itn: true
+  # 按住说话；组合键用 + 连接，置空则只保留 🎙️ 按钮
+  hotkey: "ctrl+alt+space"
+  device: null
+  max_record_sec: 20.0
+  min_record_sec: 0.4
+  # 低于该 RMS 视为静音/环境噪声，避免模型对噪声瞎编
+  min_rms: 0.006

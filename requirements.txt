@@ -1,4 +1,4 @@
-# Project Dafeiyu 后端依赖（== 完全锁定，Python 3.11/3.12）
+# Project Dafeiyu 后端依赖（== 完全锁定，Python 3.11+）
 # Web 服务
 fastapi==0.165.0
 uvicorn[standard]==0.55.0
@@ -12,5 +12,13 @@ pillow==11.1.0
 # GPU 与系统检测（官方 nvidia-ml-py，代码内 import pynvml）
 nvidia-ml-py==13.595.45
 psutil==6.1.1
-# 语音链路（MVP）
+# 语音链路
 edge-tts==7.3.1
+# 本地语音输入（SenseVoice + 麦克风 + 全局热键；Windows 本地模式）
+sherpa-onnx==2.0.3; sys_platform == "win32"
+sounddevice==0.5.6; sys_platform == "win32"
+numpy==2.5.5
+pynput==1.8.2; sys_platform == "win32"
+# Windows 本地工具（音量）
+pycaw==20260927; sys_platform == "win32"
+comtypes==1.5.0; sys_platform == "win32"

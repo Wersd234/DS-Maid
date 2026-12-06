@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import mimetypes
 import sys
 from datetime import datetime
@@ -27,6 +28,8 @@ from .brain import Brain, BrainError  # noqa: E402
 from .config import ConfigBundle, load_config  # noqa: E402
 from .memory import Memory  # noqa: E402
 from .perf_guard import PerfGuard  # noqa: E402
+from .stt import SttService  # noqa: E402
+from .tools import ToolRegistry  # noqa: E402
 from .vision import Vision  # noqa: E402
 from .voice import Voice  # noqa: E402
 
@@ -73,7 +76,8 @@ app = FastAPI(title="dafeiyu", version="0.1.0")
 memory = Memory(DATA_DIR / "memory.db")
 vision = Vision(cfg.vision)
 voice = Voice(cfg.voice, AUDIO_DIR)
-brain = Brain(cfg.llm, memory, vision)
+tool_registry = ToolRegistry(memory)
+brain = Brain(cfg.llm, memory, vision, tool_registry)
 
 
 class WSManager:
@@ -107,6 +111,28 @@ async def ws_broadcast(payload: dict) -> None:
     await ws_manager.broadcast(payload)
 
 
+async def _handle_voice_text(text: str) -> None:
+    """STT 识别结果进入同一条对话链：Brain → TTS → WS。"""
+    try:
+        reply = await brain.chat(text, source="voice")
+        audio_url = await voice.speak(reply.reply)
+        await ws_manager.broadcast(
+            {
+                "type": "assistant_speak",
+                "mood": reply.mood,
+                "motion": reply.motion,
+                "reply": reply.reply,
+                "audio_url": audio_url,
+            }
+        )
+    except Exception as exc:  # noqa: BLE001
+        print(f"[stt] 语音对话失败：{exc}")
+        await ws_manager.broadcast({"type": "stt_error", "message": f"对话失败：{exc}"})
+
+
+stt_service = SttService(cfg.stt, BASE_DIR, _handle_voice_text, ws_manager.broadcast)
+
+
 perf_guard = PerfGuard(cfg.perf_guard, ws_broadcast)
 
 
@@ -119,6 +145,10 @@ class ChatRequest(BaseModel):
 
 class ModeRequest(BaseModel):
     override: str = Field(pattern="^(auto|force_3d|force_2d)$")
+
+
+class TTSRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=120)
 
 
 class DndRequest(BaseModel):
@@ -146,13 +176,16 @@ def _run_pmx_fix() -> None:
 async def lifespan(_app: FastAPI):
     voice.cleanup(keep_last=3)
     await asyncio.to_thread(_run_pmx_fix)
+    stt_service.attach_loop(asyncio.get_running_loop())
+    await asyncio.to_thread(stt_service.prewarm)
+    stt_service.start()
     tasks = [
         asyncio.create_task(perf_guard.run()),
-        asyncio.create_task(vision.auto_watch_loop()),
     ]
     try:
         yield
     finally:
+        stt_service.stop()
         for t in tasks:
             t.cancel()
         for t in tasks:
@@ -190,6 +223,7 @@ async def api_config() -> dict:
         "pmx_path": cfg.model.pmx_path,
         "motions": _list_motions(),
         "morph_map": cfg.model.morph_map,
+        "motion_map": cfg.model.motion_map,
         "bone_map": cfg.model.bone_map,
         "model_bounds": MODEL_BOUNDS,
         "default_mode": perf_guard.active_mode(),
@@ -198,6 +232,7 @@ async def api_config() -> dict:
         "bg_url": f"/static/backgrounds/bg_{period}.jpg",
         "metrics": perf_guard.snapshot(),
         "voice_ready": True,
+        "stt": stt_service.status(),
     }
 
 
@@ -223,10 +258,45 @@ async def api_mode(req: ModeRequest) -> dict:
     return {"override": perf_guard.override, "active_mode": perf_guard.active_mode()}
 
 
+@app.post("/api/tts")
+async def api_tts(req: TTSRequest) -> dict:
+    """短句 TTS（点击互动用）：不经过 LLM，按文本+音色缓存，失败返回空 URL。"""
+    text = req.text.strip()
+    if not text:
+        return {"audio_url": ""}
+    key = hashlib.sha256(f"{cfg.voice.edge_voice}\0{text}".encode("utf-8")).hexdigest()[:16]
+    cache_dir = AUDIO_DIR / "cache"
+    cached = cache_dir / f"{key}.mp3"
+    if cached.is_file():
+        return {"audio_url": f"/static/audio/cache/{key}.mp3"}
+
+    audio_url = await voice.speak(text)
+    if not audio_url:
+        return {"audio_url": ""}
+    src = AUDIO_DIR / Path(audio_url).name
+    try:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        src.replace(cached)
+        return {"audio_url": f"/static/audio/cache/{key}.mp3"}
+    except OSError:
+        return {"audio_url": audio_url}
+
+
 @app.post("/api/dnd")
 async def api_dnd(req: DndRequest) -> dict:
     vision.set_dnd(req.enabled)
     return {"enabled": vision.dnd}
+
+
+@app.get("/api/stt/status")
+async def api_stt_status() -> dict:
+    return stt_service.status()
+
+
+@app.post("/api/stt/toggle")
+async def api_stt_toggle() -> dict:
+    """🎙️ 按钮：点一下开始录音，再点一下停止并识别。"""
+    return await asyncio.to_thread(stt_service.toggle)
 
 
 @app.post("/api/save_sprite")
@@ -244,6 +314,7 @@ async def ws_endpoint(ws: WebSocket) -> None:
                 "mode": perf_guard.active_mode(),
                 "override": perf_guard.override,
                 "metrics": perf_guard.snapshot(),
+                "stt": stt_service.status(),
             }
         )
         bg_period = _current_period()

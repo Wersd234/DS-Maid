@@ -11,7 +11,7 @@ if exist ".venv\Scripts\python.exe" set "PYTHON=.venv\Scripts\python.exe"
 if not defined PYTHON ( where py >nul 2>&1 && set "PYTHON=py -3" )
 if not defined PYTHON ( where python >nul 2>&1 && set "PYTHON=python" )
 if not defined PYTHON (
-    echo [错误] 未找到 Python 解释器。请先运行 scripts\init_project.ps1 创建 .venv，或安装 Python 3.11/3.12。
+    echo [错误] 未找到 Python 解释器。请先运行 scripts\init_project.ps1 创建 .venv，或安装 Python 3.11+。
     pause
     exit /b 1
 )

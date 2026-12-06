@@ -46,6 +46,10 @@ data/vendor_cache/
 .DS_Store
 Thumbs.db
 
+# STT 模型与下载缓存（体积大，不入库）
+models/stt/
+data/sensevoice.tar.bz2
+
 # 临时测试脚本
 _test_launch*.bat
 _test*.bat

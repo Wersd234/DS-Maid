@@ -61,6 +61,17 @@ class Memory:
                 )
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS todos (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    text TEXT NOT NULL,
+                    done INTEGER NOT NULL DEFAULT 0,
+                    created_at REAL NOT NULL,
+                    done_at REAL
+                )
+                """
+            )
             conn.commit()
 
     def add_message(self, role: str, content: str, mood: str | None = None) -> None:
@@ -103,3 +114,34 @@ class Memory:
             MemoryFact(fact=r["fact"], category=r["category"], importance=r["importance"])
             for r in rows
         ]
+
+    # ---- 待办（本地工具） ----
+    def add_todo(self, text: str) -> int:
+        text = (text or "").strip()[:200]
+        if not text:
+            raise ValueError("待办内容不能为空")
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO todos (text, done, created_at) VALUES (?, 0, ?)",
+                (text, time.time()),
+            )
+            conn.commit()
+            return int(cur.lastrowid)
+
+    def list_todos(self, include_done: bool = False) -> list[dict]:
+        sql = "SELECT id, text, done FROM todos"
+        if not include_done:
+            sql += " WHERE done = 0"
+        sql += " ORDER BY done ASC, id ASC"
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(sql).fetchall()
+        return [{"id": r["id"], "text": r["text"], "done": bool(r["done"])} for r in rows]
+
+    def complete_todo(self, todo_id: int) -> bool:
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE todos SET done = 1, done_at = ? WHERE id = ? AND done = 0",
+                (time.time(), int(todo_id)),
+            )
+            conn.commit()
+            return cur.rowcount > 0

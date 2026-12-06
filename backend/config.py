@@ -22,6 +22,13 @@ DEFAULT_MORPH_MAP: dict[str, str] = {
     "angry": "怒り",
 }
 
+# 抽象 motion（英文语义）→ static/motions 下 .vmd 文件名关键词。
+# 映射为“关键词”而非完整路径：motions 列表变化时无需改前端；找不到则回退程序化头部动作。
+DEFAULT_MOTION_MAP: dict[str, str] = {
+    "wave": "右手摊手一下",
+    "shy": "右手放胸口",
+}
+
 DEFAULT_BONE_MAP: dict[str, str] = {
     "head": "頭",
     "neck": "首",
@@ -51,6 +58,7 @@ class AppConfig:
 class ModelConfig:
     pmx_path: str = "/static/models/dafeiyu/大肥鱼_吊带袜.pmx"
     morph_map: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_MORPH_MAP))
+    motion_map: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_MOTION_MAP))
     bone_map: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_BONE_MAP))
 
 
@@ -91,8 +99,23 @@ class VisionConfig:
 class VoiceConfig:
     tts_provider: str = "edge_tts"
     edge_voice: str = "zh-CN-XiaoyiNeural"
-    stt_enabled: bool = False
-    ptt_hotkey: str = "ctrl+alt+space"
+
+
+@dataclass
+class SttConfig:
+    enabled: bool = True
+    model_dir: str = "models/stt/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17"
+    model_file: str = "model.int8.onnx"
+    tokens_file: str = "tokens.txt"
+    sample_rate: int = 16000
+    num_threads: int = 2
+    language: str = "zh"
+    use_itn: bool = True
+    hotkey: str = "ctrl+alt+space"
+    device: int | None = None
+    max_record_sec: float = 20.0
+    min_record_sec: float = 0.4
+    min_rms: float = 0.006
 
 
 @dataclass
@@ -103,6 +126,7 @@ class ConfigBundle:
     perf_guard: PerfGuardConfig = field(default_factory=PerfGuardConfig)
     vision: VisionConfig = field(default_factory=VisionConfig)
     voice: VoiceConfig = field(default_factory=VoiceConfig)
+    stt: SttConfig = field(default_factory=SttConfig)
 
 
 def _section(data: dict[str, Any], key: str) -> dict[str, Any]:
@@ -129,11 +153,12 @@ def load_config(path: str | Path | None = None) -> ConfigBundle:
     perf = PerfGuardConfig(**_section(raw, "perf_guard"))
     vision = VisionConfig(**_section(raw, "vision"))
     voice = VoiceConfig(**_section(raw, "voice"))
+    stt = SttConfig(**_section(raw, "stt"))
 
     env_key = os.environ.get(llm.api_key_env, "").strip()
     if env_key:
         llm.api_key = env_key
 
     return ConfigBundle(
-        app=app, model=model, llm=llm, perf_guard=perf, vision=vision, voice=voice
+        app=app, model=model, llm=llm, perf_guard=perf, vision=vision, voice=voice, stt=stt
     )
