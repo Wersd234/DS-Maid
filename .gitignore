@@ -4,6 +4,11 @@ __pycache__/
 .venv/
 venv/
 
+# 本地工具/浏览器缓存（Playwright 等）
+.pw-browsers/
+.pw-tmp/
+.tmp/
+
 # 数据与密钥
 data/*.db
 data/*.db-journal

@@ -4,6 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>大肥鱼 · Dafeiyu</title>
+<link rel="icon" href="data:," />
 <style>
   :root {
     --bg-morning: linear-gradient(160deg, #ffe7c7 0%, #ffd1a6 40%, #b9d9ff 100%);
@@ -557,19 +558,39 @@ class Renderer3D {
     this._frameModel(vrm);
   }
 
-  // 按模型包围盒自动构图：膝盖以上 ~ 头顶留白 15%
+  // 混合构图：竖向用模型包围盒（含头发），横向用骨骼实际姿势（避免 T-Pose 绑定盒过宽）
   _frameModel(vrm) {
     const THREE = this.THREE;
     try {
       const box = new THREE.Box3().setFromObject(vrm.scene);
-      const size = box.getSize(new THREE.Vector3());
       const feetY = Number.isFinite(box.min.y) ? box.min.y : 0;
-      const h = Math.max(0.2, size.y || 1.5);
-      const fov = (this.camera.fov * Math.PI) / 180;
-      const visibleH = h * 0.86;            // 可见高度占模型总高比例
-      const dist = (visibleH / 2) / Math.tan(fov / 2);
-      const centerY = feetY + h * 0.62;      // 构图中心略高于人体中点
-      this.camera.position.set(0, centerY, Math.max(0.8, dist));
+      const meshTopY = Number.isFinite(box.max.y) ? box.max.y : 1.5;
+      const H = Math.max(0.2, meshTopY - feetY);
+
+      const humanoid = vrm.humanoid;
+      const v = new THREE.Vector3();
+      let maxAbsX = 0;
+      for (const n of ["head", "hips", "leftHand", "rightHand", "leftUpperArm", "rightUpperArm", "leftFoot", "rightFoot"]) {
+        const b = humanoid?.getRawBoneNode(n);
+        if (!b) continue;
+        b.updateWorldMatrix(true, false);
+        b.getWorldPosition(v);
+        if (Number.isFinite(v.x)) maxAbsX = Math.max(maxAbsX, Math.abs(v.x));
+      }
+      const halfW = Math.max(0.25, maxAbsX * 1.15 + 0.05);
+
+      const kneeY = feetY + H * 0.28;
+      const topY = meshTopY + H * 0.04;
+      const centerY = (kneeY + topY) / 2;
+      const visibleH = Math.max(0.4, topY - kneeY);
+
+      const vfov = (this.camera.fov * Math.PI) / 180;
+      const hfov = 2 * Math.atan(Math.tan(vfov / 2) * this.camera.aspect);
+      const distH = (visibleH / 2) / Math.tan(vfov / 2);
+      const distW = halfW / Math.tan(hfov / 2);
+      const dist = Math.max(distH, distW, 0.8);
+
+      this.camera.position.set(0, centerY, dist);
       this.camera.lookAt(0, centerY, 0);
       this.camera.updateProjectionMatrix();
     } catch (e) {
@@ -578,28 +599,39 @@ class Renderer3D {
   }
 
   _applyAPose(humanoid) {
-    // 仅在检测到明显 T-Pose（双手与肩近同高）时才放下双臂，避免破坏模型自带姿势
+    // 检测是否 T-Pose，并自动选择让手更低的方向放下双臂
     try {
       const THREE = this.THREE;
+      const vrm = this.vrm;
       const lSh = humanoid?.getNormalizedBoneNode("leftUpperArm");
-      const lHand = humanoid?.getNormalizedBoneNode("leftHand");
       const rSh = humanoid?.getNormalizedBoneNode("rightUpperArm");
-      const rHand = humanoid?.getNormalizedBoneNode("rightHand");
-      if (!lSh || !lHand || !rSh || !rHand) return;
+      const lHand = humanoid?.getNormalizedBoneNode("leftHand");
+      if (!lSh || !rSh || !lHand) return;
 
-      this.vrm.scene.updateWorldMatrix(true, true);
       const v = new THREE.Vector3();
-      const lShY = lSh.getWorldPosition(v.clone()).y;
-      const lHandY = lHand.getWorldPosition(v.clone()).y;
-      const rShY = rSh.getWorldPosition(v.clone()).y;
-      const rHandY = rHand.getWorldPosition(v.clone()).y;
+      const measure = () => {
+        humanoid.update();
+        vrm.scene.updateWorldMatrix(true, true);
+        return lHand.getWorldPosition(v).y;
+      };
 
-      const isTPose = Math.abs(lHandY - lShY) < 0.12 && Math.abs(rHandY - rShY) < 0.12;
-      if (!isTPose) return; // 已是自然垂手 / A-Pose，保持原样
+      lSh.rotation.z = 0; rSh.rotation.z = 0;
+      const baseHandY = measure();
+      vrm.scene.updateWorldMatrix(true, true);
+      const shY = lSh.getWorldPosition(v).y;
 
-      const angle = Math.PI * 0.3;
-      lSh.rotation.z = -angle; // 左臂下垂（+X 绕 Z 负向）
-      rSh.rotation.z = angle;  // 右臂下垂（-X 绕 Z 正向）
+      // 手与肩高度差很小 → T-Pose，需要放下；否则保持模型自带姿势
+      if (Math.abs(baseHandY - shY) > 0.18) return;
+
+      const angle = Math.PI * 0.34; // 约 61°，手落在裙摆外侧
+      lSh.rotation.z = -angle; rSh.rotation.z = angle;
+      const a = measure();
+      lSh.rotation.z = angle; rSh.rotation.z = -angle;
+      const b = measure();
+      if (a <= b) { lSh.rotation.z = -angle; rSh.rotation.z = angle; }
+      else { lSh.rotation.z = angle; rSh.rotation.z = -angle; }
+      humanoid.update();
+      vrm.scene.updateWorldMatrix(true, true);
     } catch (e) {
       console.warn("[3D] A-Pose 处理跳过", e);
     }
