@@ -2,7 +2,14 @@
 
 轻量级 Windows 桌面 AI 伴侣，二次元看板娘质感，基于 DeepSeek 鲸鱼女仆「大肥鱼」。
 
-## 快速开始
+## 两种运行方式
+
+| 方式 | 命令 | 适用 |
+|------|------|------|
+| **Docker 部署（推荐/最终形态）** | `launch-docker.bat` | 后端容器化，客户端仅无框 Edge 网址 |
+| 本地开发调试 | `launch.bat` | 便于调试 GPU 监控 / 看屏截屏 |
+
+## 快速开始（本地开发）
 
 ```powershell
 # 1. 初始化工程骨架（幂等）
@@ -24,6 +31,27 @@ pip install -r requirements.txt
 launch.bat
 ```
 
+## 快速开始（Docker 部署）
+
+```powershell
+# 1. 准备 .env（或设置环境变量 DEEPSEEK_API_KEY）
+copy .env.example .env
+#    编辑 .env，填入 DEEPSEEK_API_KEY
+
+# 2. 一键启动：构建镜像 + 拉起容器 + 无框 Edge 竖屏窗
+launch-docker.bat
+
+# 或手动：
+docker compose up -d --build
+start msedge --app=http://127.0.0.1:8765 --window-size=480,800
+
+# 停止：
+docker compose down
+```
+
+> 客户端只是一个**无框 Edge 窗口**，指向 `http://127.0.0.1:8765`，无需安装 Python 或其他运行时。
+> 容器内 `mss` 看屏受限（默认无法截宿主机屏幕），本地模式正常；NVML 需 GPU 直通配置（见 [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) §7）。
+
 ## 目录结构
 
 见 [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) §1.1 与 [DESIGN.md](DESIGN.md) §7。
@@ -40,6 +68,7 @@ launch.bat
 ## 环境要求
 
 - Windows 10/11
-- Python 3.11 / 3.12
+- 本地开发：Python 3.11 / 3.12
+- Docker 部署：Docker Desktop
 - 可选 NVIDIA 显卡（无 NVIDIA 卡时 GPU Guard 自动降级为进程/全屏检测模式）
 - 依赖 Edge 浏览器（`msedge --app` 模式拉起竖屏窗口）

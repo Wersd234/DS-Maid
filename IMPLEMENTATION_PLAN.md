@@ -26,7 +26,11 @@ project-dafeiyu/
 ├── IMPLEMENTATION_PLAN.md        # 本文件
 ├── config.yaml
 ├── requirements.txt
-├── launch.bat
+├── launch.bat                    # 本地运行：拉起 Python uvicorn + Edge
+├── launch-docker.bat             # Docker 部署：拉起容器 + 无框 Edge
+├── Dockerfile                    # 后端镜像（FastAPI + 静态资源）
+├── docker-compose.yml            # 容器编排（含数据卷/健康检查）
+├── .dockerignore                 # 镜像构建上下文排除
 ├── README.md
 ├── .gitignore
 ├── scripts/
@@ -403,7 +407,65 @@ M1-T9 / M1-T10 ─► M1-T11 ─► M1-T12 ─► M1-T13 ─► M1-T14 ──┘
 
 ---
 
-## 7. 决策点（已确认，2026-12-06）
+## 7. Docker 部署方案
+
+### 7.1 部署架构
+
+```text
++---------------------------------------------------------------+
+| 客户端（无框 Edge --app）                                        |
+|   msedge --app=http://127.0.0.1:8765 --window-size=480,800    |
+|   （不装任何运行时，仅浏览器）                                      |
++-------------------------------▲--------------------------------+
+                                │ http://127.0.0.1:8765
+                                ▼
++---------------------------------------------------------------+
+| Docker 容器（后端，镜像 dafeiyu:latest）                         |
+|   FastAPI + uvicorn :8765                                       |
+|   ├── backend/   （main/brain/gpu_guard/vision/voice/...）     |
+|   ├── static/    （index.html + 模型/背景/立绘）                 |
+|   └── data/       → 命名卷 dafeiyu_data（持久化 SQLite）        |
++---------------------------------------------------------------+
+```
+
+- **客户端 = 无框网址**：客户端只是一个无框 Edge 窗口，指向容器暴露的 URL，**零安装、无需 Python**。后端的一切（AI、GPU 监控、TTS、静态资源）都在容器内。
+- **端口**：容器内 `8765` → 宿主机 `127.0.0.1:8765`，Edge 直接访问。
+
+### 7.2 交付文件与职责
+
+| 文件 | 职责 |
+|------|------|
+| `Dockerfile` | 基于 `python:3.12-slim`，装依赖、拷贝 `backend/`+`static/`+`config.yaml`，`uvicorn` 监听 `0.0.0.0:8765`，含 `/health` 健康检查 |
+| `docker-compose.yml` | 服务编排：端口映射、`DEEPSEEK_API_KEY` 注入、`dafeiyu_data` 卷持久化记忆、健康检查、可选 NVIDIA GPU 直通 |
+| `.dockerignore` | 排除 `.venv`/`data/*`/大体积资产/本地脚本，只把运行时必要文件打进镜像 |
+| `launch-docker.bat` | 一键：`docker compose up -d --build` → 轮询 `/health` 就绪 → 拉起无框 Edge 480×800 |
+
+### 7.3 镜像内外的运行差异（边界）
+
+| 能力 | 容器内 | 说明 |
+|------|--------|------|
+| NVML GPU 监控 | 无 GPU 直通时不可用 | GPU Guard 自动降级为**进程/全屏检测**（铁律 4 的跨显卡降级路径）；如需 NVML，配 `deploy.resources` GPU 直通 |
+| `mss` 截屏（看屏） | **受限** | 容器默认无法截宿主机屏幕；M1 看屏功能在容器内标注「受限/降级」，宿主模式正常。需跨宿主的截屏方案时延至后续里程碑 |
+| `edge-tts` | 可用 | 纯网络 API，容器内正常 |
+| 静态资源（VRM/背景/立绘） | 默认打进镜像或卷挂载 | 大体积资产建议 volume 挂载（compose 已预留注释） |
+| 记忆 SQLite | 持久化 | `data/` 挂到 `dafeiyu_data` 命名卷，容器重建不丢记忆 |
+
+### 7.4 两种运行方式并存
+
+- **本地开发（`launch.bat`）**：venv + 本机 uvicorn，便于调试 GPU/截屏。
+- **Docker 部署（`launch-docker.bat`）**：最终交付形态，客户端仅无框网址。
+- 二者共享同一 `config.yaml`、`static/` 与接口契约，切换零改动。
+
+### 7.5 Docker 部署验收
+
+1. `docker compose up -d --build` 成功，`/health` 返回 200。
+2. `launch-docker.bat` 拉起无框 Edge 480×800，显示占位背景 + 3D 角色。
+3. 容器重建后记忆仍保留（命名卷生效）。
+4. 无 NVIDIA 直通时 GPU Guard 走降级模式不崩溃。
+
+---
+
+## 8. 决策点（已确认，2026-12-06）
 
 | 决策点 | 结论 |
 |--------|------|
@@ -412,12 +474,14 @@ M1-T9 / M1-T10 ─► M1-T11 ─► M1-T12 ─► M1-T13 ─► M1-T14 ──┘
 | VRM/背景资产 | 用户稍后提供；M1 先用 **CSS 渐变占位背景**，模型缺失时**前端回退 2D 兜底立绘** |
 | TTS 音色 | **`zh-CN-XiaoyiNeural`**（默认） |
 | 离线回退 | `static/vendor/` **仅预留目录**，不强制下载 |
+| **最终部署方式** | **Docker 部署**：后端容器化，客户端仅无框 Edge 网址；`launch.bat` 保留作本地开发调试 |
 
-## 8. 需你确认的决策点（确认后即开始写 V0.1 代码）
+## 9. 需你确认的决策点（确认后即开始写 V0.1 代码）
 
 1. **解释器版本**：目标 Python 3.11/3.12（推荐，uvicorn 0.55 兼容）？还是必须兼容 3.10（则回退 uvicorn==0.30）？
 2. **依赖锁定粒度**：`requirements.txt` 用 `==` 完全锁定（推荐）还是 `>=` 宽松约束？
 3. **VRM 与背景资产**：`DeepSeek-chan.vrm` 与背景图需你手动下载放置；M1 先用 CSS 渐变占位背景可否？
 4. **TTS 音色**：默认 `zh-CN-XiaoyiNeural`（设计默认）确认？
 5. **前端回退**：`vendor/` 离线回退 M1 仅预留目录，不强制下载本地文件，可否？
+6. **容器内看屏（mss）受限**：容器默认无法截宿主机屏幕，M1 的「看屏」在 Docker 部署下标注受限/降级，宿主本地模式正常，可否接受？
 ```

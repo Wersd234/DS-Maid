@@ -1,0 +1,41 @@
+# Project Dafeiyu 容器编排（Docker Compose）
+# 用法：docker compose up -d --build
+# 客户端：无框 Edge --app 指向 http://127.0.0.1:8765
+# API Key 通过环境变量或同目录 .env 提供（DEEPSEEK_API_KEY）
+
+services:
+  dafeiyu:
+    build: .
+    image: dafeiyu:latest
+    container_name: dafeiyu
+    restart: unless-stopped
+    ports:
+      - "8765:8765"
+    environment:
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DAFEIYU_PORT: "8765"
+    volumes:
+      # 持久化 SQLite 记忆数据库（data/ 目录）
+      - dafeiyu_data:/app/data
+      # 可选：将大体积资产（VRM 模型 / 背景图）挂载进来，避免打进镜像
+      # - ./static/models:/app/static/models:ro
+      # - ./static/backgrounds:/app/static/backgrounds:ro
+      # - ./static/motions:/app/static/motions:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8765/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+    # 可选：启用 NVIDIA GPU 直通（需 nvidia-container-toolkit）。
+    # 说明：GPU Guard 在 NVML 不可用时会自动降级为进程/全屏检测，容器内无 GPU 也能运行。
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: 1
+    #           capabilities: [gpu]
+
+volumes:
+  dafeiyu_data:

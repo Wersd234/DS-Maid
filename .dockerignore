@@ -1,0 +1,37 @@
+# 构建上下文排除项（Dockerfile / docker compose build 时使用）
+# 运行时数据与本地开发产物不进入镜像
+.git
+.gitignore
+.venv
+venv
+__pycache__
+*.pyc
+*.pyo
+*.log
+
+# 运行时生成
+data/*
+!data/.gitkeep
+static/audio/*
+static/sprites/2d/*.png
+
+# 大体积资产（由用户挂载 volume 提供，避免打进镜像）
+static/models/*.vrm
+static/models/*.vrma
+static/models/PLACEHOLDER.txt
+static/backgrounds/*.jpg
+static/backgrounds/*.png
+static/motions/*.vrma
+static/vendor/*
+!static/vendor/.gitkeep
+
+# 本地部署脚本与文档不进镜像（后端容器不需要）
+launch.bat
+launch-docker.bat
+README.md
+IMPLEMENTATION_PLAN.md
+scripts/
+.env
+Dockerfile
+docker-compose.yml
+.dockerignore
