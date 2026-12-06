@@ -24,11 +24,18 @@ DEFAULT_MORPH_MAP: dict[str, str] = {
 
 DEFAULT_BONE_MAP: dict[str, str] = {
     "head": "頭",
+    "neck": "首",
     "left_eye": "左目",
     "right_eye": "右目",
     "upper_body": "上半身",
+    "left_shoulder": "左肩",
+    "right_shoulder": "右肩",
     "left_arm": "左腕",
     "right_arm": "右腕",
+    "left_elbow": "左ひじ",
+    "right_elbow": "右ひじ",
+    "left_wrist": "左手首",
+    "right_wrist": "右手首",
 }
 
 

@@ -454,6 +454,22 @@ class MmdStage {
     return q || B.Quaternion.Identity();
   }
 
+  // 目标姿态 + 四元数平滑插值：让动作/切换都柔和
+  _slerpBone(key, target, dt, tau = 0.09) {
+    const b = this.bones[key];
+    if (!b || !target) return;
+    const B = this.THREE;
+    const cur = b.rotationQuaternion;
+    if (!cur) { b.rotationQuaternion = target; return; }
+    const k = 1 - Math.exp(-Math.max(0.5, dt) / 1000 / tau);
+    b.rotationQuaternion = B.Quaternion.Slerp(cur, target, Math.min(1, k));
+  }
+
+  _smoothstep(x) {
+    x = Math.max(0, Math.min(1, x));
+    return x * x * (3 - 2 * x);
+  }
+
   playMotion(name) {
     const dur = { wave: 2800, nod: 1500, shy: 2600, think: 3200, sway: 5200, spin: 2600 }[name] || 0;
     this.motion = { name: name || "idle", t: 0, dur };
@@ -525,11 +541,13 @@ class MmdStage {
     } else {
       dt = Math.min(raw, 33);
     }
+    // 动画用真实帧时间（上限 100ms），避免低帧率下动作变慢/拖沓；物理解算仍用钳位后的 dt
+    const animDt = raw > 250 ? 1000 / 60 : Math.min(raw, 100);
     if (this.runtime && this.runtime.physics) {
       this.runtime.physics.maxSubSteps = this.warmup > 0 ? 1 : 3;
       if (this.warmup > 0) this.warmup--;
     }
-    this._animate(dt);
+    this._animate(animDt);
     if (this.runtime) this.runtime.beforePhysics(dt);
     this.scene.render();
     if (this.runtime) this.runtime.afterPhysics();
@@ -544,6 +562,7 @@ class MmdStage {
     const B = this.THREE;
     const t = (this._t = (this._t || 0) + dt) / 1000;
     const look = this.look;
+    const sm = (x) => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
 
     // 视线平滑
     const ty = state.mouseInside ? state.mouse.x * 0.5 : 0;
@@ -551,77 +570,123 @@ class MmdStage {
     look.x += (ty - look.x) * 0.08;
     look.y += (tp - look.y) * 0.08;
 
-    // 基础姿态
-    let upX = Math.sin(t * 1.1) * 0.012, upY = 0;
-    let headX = look.y * 0.25, headY = look.x * 0.35, headZ = 0;
+    // 基础待机：呼吸 + 轻微重心/头部游移（避免“木头人”）
+    let upX = Math.sin(t * 1.05) * 0.016;
+    let upY = Math.sin(t * 0.55) * 0.022;
+    let upZ = Math.sin(t * 0.7) * 0.010;
+    let headX = look.y * 0.22 + Math.sin(t * 0.42) * 0.018;
+    let headY = look.x * 0.32 + Math.sin(t * 0.33) * 0.02;
+    let headZ = Math.sin(t * 0.5) * 0.018;
+    let neckX = 0, neckY = 0;
     let armLz = -0.5, armRz = 0.5, armLx = 0, armRx = 0;
+    let elbowL = 0, elbowR = 0, wristL = 0, wristR = 0;
+    // 待机轻微肘弯，避免手臂僵直
+    elbowL = -0.12; elbowR = -0.12;
 
     // 动作叠加（回绕到 idle）
     const m = this.motion;
     if (m && m.name !== "idle") {
       m.t += dt;
       const p = m.dur > 0 ? Math.min(1, m.t / m.dur) : 1;
-      const env = Math.sin(Math.PI * p);        // 0→1→0 缓动
+      const env = Math.sin(Math.PI * p);
       const ph = m.t / 1000;
       switch (m.name) {
-        case "wave":
-          // 右臂：Z- 为抬起（镜像关系），并叠加挥手摆动
-          armRz = 0.5 - 1.15 * env - Math.sin(ph * 14) * 0.28 * env;
-          headY += 0.12 * env; headZ += 0.06 * env;
+        case "wave": {
+          const raise = sm(Math.min(1, m.t / 520));
+          const lower = sm(Math.max(0, (m.t - (m.dur - 620)) / 620));
+          const amp = Math.max(0, raise - lower);
+          // 上臂抬到水平 → 肘部竖起前臂 → 腕部转掌并左右摆
+          armRz = 0.5 - 1.70 * raise;
+          elbowR = -1.20 * raise + 0.10 * lower;
+          wristR = 0.8 * raise + Math.sin(ph * 9) * 0.30 * amp;
+          armRx = -0.08 * raise;
+          headY += 0.10 * env; headZ += 0.05 * env;
           break;
+        }
         case "nod":
-          headX += Math.sin(ph * 7) * 0.24 * env;
+          headX += Math.sin(ph * 5.2) * 0.26 * env;
+          upX += Math.sin(ph * 5.2 + 0.4) * 0.035 * env;
           break;
         case "shy":
-          headX += 0.30 * env; headY += -0.18 * env;
+          headX += 0.30 * env; headY -= 0.16 * env;
+          upX += 0.06 * env; upY += 0.05 * env;
           armLz = -0.5 - 0.55 * env; armRz = 0.5 + 0.55 * env;
-          upX += 0.05 * env;
+          elbowL = -0.12 + 0.55 * env; elbowR = -0.12 + 0.55 * env;
           break;
         case "think":
-          headX += -0.12 * env; headY += 0.22 * env; headZ += 0.12 * env;
-          armRz = 0.5 - 1.05 * env; armRx = -0.35 * env;
+          headX -= 0.10 * env; headY += 0.20 * env; headZ += 0.12 * env;
+          armRz = 0.5 - 0.85 * env; armRx = -0.25 * env;
+          elbowR = -0.12 - 1.35 * env;
+          wristR = 0.6 * env;
+          upY += 0.03 * env;
           break;
         case "sway":
-          upY = Math.sin(ph * 2.2) * 0.16 * env;
-          headY += Math.sin(ph * 2.2) * 0.10 * env;
-          armLz = -0.5 + Math.sin(ph * 2.2) * 0.18 * env;
-          armRz = 0.5 - Math.sin(ph * 2.2) * 0.18 * env;
+          upY += Math.sin(ph * 1.6) * 0.18 * env;
+          headY += Math.sin(ph * 1.6) * 0.08 * env;
+          armLz = -0.5 + Math.sin(ph * 1.6) * 0.16 * env;
+          armRz = 0.5 - Math.sin(ph * 1.6) * 0.16 * env;
           break;
         case "spin":
-          upY = Math.sin(ph * 3.14) * 0.6 * env;
+          upY += Math.sin(ph * 2.0) * 0.55 * env;
+          headY += Math.sin(ph * 2.0 + 0.5) * 0.10 * env;
           break;
       }
       if (m.t >= m.dur) this.playMotion("idle");
     }
 
-    // 应用骨骼
-    if (this.bones.upper_body) {
-      this.bones.upper_body.rotationQuaternion = this.boneRest.upper_body.multiply(
-        this._q(new B.Vector3(1, 0, 0), upX, new B.Vector3(0, 1, 0), upY)
-      );
+    // 头/颈分层：转头更自然
+    neckY = headY * 0.34; neckX = headX * 0.28;
+    headY -= neckY; headX -= neckX;
+
+    // 调试用：固定右臂姿态（无 UI 影响）
+    if (this.debugArm) {
+      if (this.debugArm.armRz !== undefined) armRz = this.debugArm.armRz;
+      if (this.debugArm.elbowX !== undefined) elbowR = this.debugArm.elbowX;
+      if (this.debugArm.wristY !== undefined) wristR = this.debugArm.wristY;
     }
-    if (this.bones.head) {
-      this.bones.head.rotationQuaternion = this.boneRest.head.multiply(
+
+    // 应用（平滑插值，消除瞬切）
+    if (this.boneRest.upper_body) {
+      this._slerpBone("upper_body", this.boneRest.upper_body.multiply(
+        this._q(new B.Vector3(1, 0, 0), upX, new B.Vector3(0, 1, 0), upY, new B.Vector3(0, 0, 1), upZ)
+      ), dt, 0.13);
+    }
+    if (this.boneRest.neck) {
+      this._slerpBone("neck", this.boneRest.neck.multiply(
+        this._q(new B.Vector3(0, 1, 0), neckY, new B.Vector3(1, 0, 0), neckX)
+      ), dt, 0.07);
+    }
+    if (this.boneRest.head) {
+      this._slerpBone("head", this.boneRest.head.multiply(
         this._q(new B.Vector3(0, 1, 0), headY, new B.Vector3(1, 0, 0), headX, new B.Vector3(0, 0, 1), headZ)
-      );
+      ), dt, 0.07);
     }
+
     const eyeX = Math.max(-0.21, Math.min(0.21, look.x * 0.4)); // ±12°
     const eyeY = Math.max(-0.21, Math.min(0.21, look.y * 0.4));
-    for (const k of ["left_eye", "right_eye"]) {
-      if (!this.bones[k]) continue;
-      this.bones[k].rotationQuaternion = this.boneRest[k].multiply(
-        this._q(new B.Vector3(0, 1, 0), eyeX, new B.Vector3(1, 0, 0), eyeY)
-      );
+    if (this.boneRest.left_eye) {
+      this._slerpBone("left_eye", this.boneRest.left_eye.multiply(this._q(new B.Vector3(0, 1, 0), eyeX, new B.Vector3(1, 0, 0), eyeY)), dt, 0.04);
     }
-    if (this.bones.left_arm) {
-      this.bones.left_arm.rotationQuaternion = this.boneRest.left_arm.multiply(
-        this._q(new B.Vector3(0, 0, 1), armLz, new B.Vector3(1, 0, 0), armLx)
-      );
+    if (this.boneRest.right_eye) {
+      this._slerpBone("right_eye", this.boneRest.right_eye.multiply(this._q(new B.Vector3(0, 1, 0), eyeX, new B.Vector3(1, 0, 0), eyeY)), dt, 0.04);
     }
-    if (this.bones.right_arm) {
-      this.bones.right_arm.rotationQuaternion = this.boneRest.right_arm.multiply(
-        this._q(new B.Vector3(0, 0, 1), armRz, new B.Vector3(1, 0, 0), armRx)
-      );
+    if (this.boneRest.left_arm) {
+      this._slerpBone("left_arm", this.boneRest.left_arm.multiply(this._q(new B.Vector3(0, 0, 1), armLz, new B.Vector3(1, 0, 0), armLx)), dt, 0.10);
+    }
+    if (this.boneRest.right_arm) {
+      this._slerpBone("right_arm", this.boneRest.right_arm.multiply(this._q(new B.Vector3(0, 0, 1), armRz, new B.Vector3(1, 0, 0), armRx)), dt, 0.10);
+    }
+    if (this.boneRest.left_elbow) {
+      this._slerpBone("left_elbow", this.boneRest.left_elbow.multiply(this._q(new B.Vector3(1, 0, 0), elbowL)), dt, 0.10);
+    }
+    if (this.boneRest.right_elbow) {
+      this._slerpBone("right_elbow", this.boneRest.right_elbow.multiply(this._q(new B.Vector3(1, 0, 0), elbowR)), dt, 0.10);
+    }
+    if (this.boneRest.left_wrist) {
+      this._slerpBone("left_wrist", this.boneRest.left_wrist.multiply(this._q(new B.Vector3(0, 1, 0), wristL)), dt, 0.06);
+    }
+    if (this.boneRest.right_wrist) {
+      this._slerpBone("right_wrist", this.boneRest.right_wrist.multiply(this._q(new B.Vector3(0, 1, 0), wristR)), dt, 0.06);
     }
 
     // 眨眼 + 口型
