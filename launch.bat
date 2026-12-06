@@ -5,7 +5,7 @@ setlocal
 
 cd /d "%~dp0"
 
-REM ---- 1. 选择解释器：优先 .venv，其次 py -3，最后 python ----
+REM ---- 1. 选择解释器 ----
 set "PYTHON="
 if exist ".venv\Scripts\python.exe" set "PYTHON=.venv\Scripts\python.exe"
 if not defined PYTHON ( where py >nul 2>&1 && set "PYTHON=py -3" )
@@ -16,7 +16,7 @@ if not defined PYTHON (
     exit /b 1
 )
 
-REM ---- 1.5 准备 vendor（首次运行）与贴图修复 ----
+REM ---- 2. 准备 vendor / 贴图修复 ----
 if not exist "static\vendor\babylon-mmd\esm\index.js" (
     echo [准备] 首次运行：下载并准备 Babylon / babylon-mmd vendor ...
     %PYTHON% scripts\prepare_vendor.py
@@ -29,31 +29,33 @@ if not exist "static\vendor\babylon-mmd\esm\index.js" (
 echo [检查] 修复 PMX 断链贴图 ...
 %PYTHON% scripts\fix_pmx_paths.py
 
-REM ---- 2. 后台拉起 uvicorn（独立窗口，标题 dafeiyu-backend）----
+REM ---- 3. 后端未运行则拉起 ----
 if not exist "data" mkdir "data"
-start "dafeiyu-backend" cmd /c "%PYTHON% -m uvicorn backend.main:app --host 127.0.0.1 --port 8765 > data\server.log 2>&1"
+>nul 2>&1 curl -s --max-time 2 "http://127.0.0.1:8765/health"
+if errorlevel 1 (
+    start "dafeiyu-backend" cmd /c "%PYTHON% -m uvicorn backend.main:app --host 127.0.0.1 --port 8765 > data\server.log 2>&1"
+)
 
-REM ---- 3. 等待后端就绪（轮询 /health，最多 30 秒）----
+REM ---- 4. 等待就绪（最多 60 秒）----
 set "READY="
 for /l %%i in (1,1,60) do (
-    >nul 2>&1 curl -s "http://127.0.0.1:8765/health"
+    >nul 2>&1 curl -s --max-time 2 "http://127.0.0.1:8765/health"
     if not errorlevel 1 (
         set "READY=1"
         goto :ready
     )
-    timeout /t 0.5 /nobreak >nul
+    >nul ping -n 2 127.0.0.1
 )
 :ready
 if not defined READY (
-    echo [错误] 后端未在 30 秒内就绪，请查看 data\server.log。
+    echo [错误] 后端未在 60 秒内就绪，请查看 data\server.log。
     pause
     exit /b 1
 )
 
-REM ---- 4. 拉起无框 Edge 竖屏窗（客户端 = 网址）----
+REM ---- 5. 无框 Edge 竖屏窗 ----
 start "dafeiyu" msedge --app=http://127.0.0.1:8765 --window-size=480,800
 
-echo 大肥鱼已启动（后端窗口标题：dafeiyu-backend）。
-echo 关闭后端：关闭 dafeiyu-backend 窗口，或执行：
-echo   taskkill /FI "WINDOWTITLE eq dafeiyu-backend"
+echo 大肥鱼已启动。
+echo 关闭后端：taskkill /FI "WINDOWTITLE eq dafeiyu-backend"
 pause
