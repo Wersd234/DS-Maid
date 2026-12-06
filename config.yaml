@@ -6,6 +6,7 @@ app:
   port: 8765
   window_width: 480
   window_height: 800
+  model_path: "/static/models/大肥鱼_吊带.vrm"   # 相对项目根的静态路径
 
 llm:
   base_url: "http://192.168.0.58:1234/v1"

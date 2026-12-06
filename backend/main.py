@@ -129,7 +129,7 @@ async def api_config() -> dict:
         "override": gpu_guard.override,
         "period": period,
         "bg_url": f"/static/backgrounds/bg_{period}.jpg",
-        "model_path": "/static/models/DeepSeek-chan.vrm",
+        "model_path": cfg.app.model_path,
         "actions": ["idle", "nod", "wave", "shy", "think"],
         "voice_ready": True,
         "metrics": gpu_guard.snapshot(),

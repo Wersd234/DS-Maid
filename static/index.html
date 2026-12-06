@@ -280,7 +280,7 @@ const state = {
   override: "auto",
   mood: "neutral",
   period: "night",
-  modelPath: "/static/models/DeepSeek-chan.vrm",
+  modelPath: "/static/models/大肥鱼_吊带.vrm",
   threeOK: true,
   mouse: { x: 0, y: 0 },
   mouseInside: false,
@@ -542,7 +542,10 @@ class Renderer3D {
     if (!vrm) throw new Error("VRM 解析失败");
     try { VRMUtils.removeUnnecessaryVertices(gltf.scene); } catch {}
     try { VRMUtils.combineSkeletons(gltf.scene); } catch {}
+    try { VRMUtils.combineMorphs(vrm); } catch {}
     try { VRMUtils.rotateVRM0(vrm); } catch {}
+    // 关闭视锥剔除，避免大幅动作/表情时网格被误剔
+    vrm.scene.traverse((obj) => { obj.frustumCulled = false; });
     this.vrm = vrm;
     this.scene.add(vrm.scene);
 
@@ -551,23 +554,64 @@ class Renderer3D {
     this.spineBone = humanoid?.getNormalizedBoneNode("spine");
     this.chestBone = humanoid?.getNormalizedBoneNode("chest");
     this._applyAPose(humanoid);
+    this._frameModel(vrm);
+  }
+
+  // 按模型包围盒自动构图：膝盖以上 ~ 头顶留白 15%
+  _frameModel(vrm) {
+    const THREE = this.THREE;
+    try {
+      const box = new THREE.Box3().setFromObject(vrm.scene);
+      const size = box.getSize(new THREE.Vector3());
+      const feetY = Number.isFinite(box.min.y) ? box.min.y : 0;
+      const h = Math.max(0.2, size.y || 1.5);
+      const fov = (this.camera.fov * Math.PI) / 180;
+      const visibleH = h * 0.86;            // 可见高度占模型总高比例
+      const dist = (visibleH / 2) / Math.tan(fov / 2);
+      const centerY = feetY + h * 0.62;      // 构图中心略高于人体中点
+      this.camera.position.set(0, centerY, Math.max(0.8, dist));
+      this.camera.lookAt(0, centerY, 0);
+      this.camera.updateProjectionMatrix();
+    } catch (e) {
+      console.warn("[3D] 自动构图失败，使用默认机位", e);
+    }
   }
 
   _applyAPose(humanoid) {
-    // 放下初始 T-Pose 双臂（程序化 A-Pose 回退）
+    // 仅在检测到明显 T-Pose（双手与肩近同高）时才放下双臂，避免破坏模型自带姿势
     try {
-      const l = humanoid?.getNormalizedBoneNode("leftUpperArm");
-      const r = humanoid?.getNormalizedBoneNode("rightUpperArm");
-      if (l) l.rotation.z = Math.PI * 0.32;
-      if (r) r.rotation.z = -Math.PI * 0.32;
-    } catch {}
+      const THREE = this.THREE;
+      const lSh = humanoid?.getNormalizedBoneNode("leftUpperArm");
+      const lHand = humanoid?.getNormalizedBoneNode("leftHand");
+      const rSh = humanoid?.getNormalizedBoneNode("rightUpperArm");
+      const rHand = humanoid?.getNormalizedBoneNode("rightHand");
+      if (!lSh || !lHand || !rSh || !rHand) return;
+
+      this.vrm.scene.updateWorldMatrix(true, true);
+      const v = new THREE.Vector3();
+      const lShY = lSh.getWorldPosition(v.clone()).y;
+      const lHandY = lHand.getWorldPosition(v.clone()).y;
+      const rShY = rSh.getWorldPosition(v.clone()).y;
+      const rHandY = rHand.getWorldPosition(v.clone()).y;
+
+      const isTPose = Math.abs(lHandY - lShY) < 0.12 && Math.abs(rHandY - rShY) < 0.12;
+      if (!isTPose) return; // 已是自然垂手 / A-Pose，保持原样
+
+      const angle = Math.PI * 0.3;
+      lSh.rotation.z = -angle; // 左臂下垂（+X 绕 Z 负向）
+      rSh.rotation.z = angle;  // 右臂下垂（-X 绕 Z 正向）
+    } catch (e) {
+      console.warn("[3D] A-Pose 处理跳过", e);
+    }
   }
 
   _start() {
     this._stop();
+    this.elapsed = 0;
     const loop = () => {
       this.rafId = requestAnimationFrame(loop);
-      this._update();
+      const dt = Math.min(this.clock.getDelta(), 0.1);
+      this._update(dt);
       if (this.renderer && this.scene && this.camera) {
         this.renderer.render(this.scene, this.camera);
       }
@@ -575,9 +619,10 @@ class Renderer3D {
     this.rafId = requestAnimationFrame(loop);
   }
 
-  _update() {
+  _update(dt) {
     if (!this.vrm) return;
-    const t = this.clock.getElapsedTime();
+    this.elapsed = (this.elapsed || 0) + dt;
+    const t = this.elapsed;
 
     // 呼吸：脊柱微幅起伏
     if (this.chestBone) {
@@ -588,26 +633,29 @@ class Renderer3D {
     }
 
     // 眨眼
-    this._updateBlink();
+    this._updateBlink(dt);
 
     // 视线跟随
     this._updateLook();
 
     // 表情 + 口型
     this._updateExpression(t);
+
+    // 关键：驱动 VRM 人体/弹簧骨骼/表情/lookAt 应用
+    try { this.vrm.update(dt); } catch (e) { /* 不让单帧异常中断渲染 */ }
   }
 
-  _updateBlink() {
+  _updateBlink(dt) {
     const em = this.vrm.expressionManager;
     if (!em) return;
-    this.blinkTimer -= 1 / 60;
+    this.blinkTimer -= dt;
     if (this.blinkPhase < 0 && this.blinkTimer <= 0) {
       this.blinkPhase = 0;
       this.blinkTimer = 3 + Math.random() * 2.5;
     }
     let blink = 0;
     if (this.blinkPhase >= 0) {
-      this.blinkPhase += 1 / 60;
+      this.blinkPhase += dt;
       const p = this.blinkPhase / 0.16;
       if (p >= 1) { this.blinkPhase = -1; blink = 0; }
       else blink = Math.sin(p * Math.PI);

@@ -22,6 +22,11 @@ static/backgrounds/*.jpg
 static/vendor/*
 !static/vendor/.gitkeep
 
+# 3D 源素材目录（vrm/pmx 多为几十 MB，不入库）
+大肥鱼vrm/
+*.pmx
+*.vrm
+
 # IDE / 系统
 .vscode/
 .idea/

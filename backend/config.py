@@ -18,6 +18,7 @@ class AppConfig:
     port: int = 8765
     window_width: int = 480
     window_height: int = 800
+    model_path: str = "/static/models/DeepSeek-chan.vrm"
 
 
 @dataclass
