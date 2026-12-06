@@ -514,6 +514,8 @@ class MmdStage {
   async playVmd(url, isIdle = false) {
     if (!this.model || !this.scene) return;
     this.vmdIsIdle = isIdle;
+    if (isIdle) this.idleUrl = url;
+    this._vmdEnded = false;
     try {
       const B = this.THREE;
       if (!this.vmdLoader) this.vmdLoader = new B.VmdLoader(this.scene);
@@ -547,6 +549,11 @@ class MmdStage {
       this.model.setRuntimeAnimation(handle);
       if (this.runtime && typeof this.runtime.playAnimation === "function") {
         this.runtime.playAnimation();
+      }
+      // 关键：新动画必须从头播，否则 currentFrameTime 继承上一动作的帧位置，
+      // 会直接跳过中间手势关键帧，看起来像“卡在站立”
+      if (this.runtime && typeof this.runtime.seekAnimation === "function") {
+        this.runtime.seekAnimation(0, true).catch(() => {});
       }
       console.log("[vmd] loaded & bound:", url);
     } catch (e) {
@@ -611,23 +618,20 @@ class MmdStage {
   _tick() {
     if (!this.engine || !this.scene) return;
     const raw = this.engine.getDeltaTime();
-    let dt = raw;
+    // 动画推进必须用真实帧时间（上限 200ms），否则低帧率下 .vmd 动作会像卡住/变慢
+    const animDt = raw > 400 ? 1000 / 60 : Math.min(raw, 200);
     if (raw > 100) {
       // 切后台/恢复：清残留速度并预热
       this._resetPhysics();
       this.warmup = 24;
-      dt = 1000 / 60;
-    } else {
-      dt = Math.min(raw, 33);
     }
-    // 动画用真实帧时间（上限 100ms），避免低帧率下动作变慢/拖沓；物理解算仍用钳位后的 dt
-    const animDt = raw > 250 ? 1000 / 60 : Math.min(raw, 100);
     if (this.runtime && this.runtime.physics) {
-      this.runtime.physics.maxSubSteps = this.warmup > 0 ? 1 : 3;
+      // 大帧步长时增加子步，保持裙摆物理稳定
+      this.runtime.physics.maxSubSteps = this.warmup > 0 ? 1 : (raw > 80 ? 4 : 3);
       if (this.warmup > 0) this.warmup--;
     }
     this._animate(animDt);
-    if (this.runtime) this.runtime.beforePhysics(dt);
+    if (this.runtime) this.runtime.beforePhysics(animDt);
     this.scene.render();
     if (this.runtime) this.runtime.afterPhysics();
     this._fuseCheck();
