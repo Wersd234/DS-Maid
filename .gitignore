@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# 数据与密钥
+data/*.db
+data/*.db-journal
+.env
+config.local.yaml
+
+# 运行时生成
+static/audio/*
+!static/audio/.gitkeep
+static/sprites/2d/*.png
+
+# 大体积资产（由用户手动下载，不入库）
+static/models/*.vrm
+static/models/*.vrma
+static/backgrounds/*.jpg
+static/vendor/*
+!static/vendor/.gitkeep
+
+# IDE / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

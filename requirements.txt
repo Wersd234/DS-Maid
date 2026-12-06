@@ -1,0 +1,16 @@
+# Project Dafeiyu 后端依赖（== 完全锁定，Python 3.11/3.12）
+# Web 服务
+fastapi==0.165.0
+uvicorn[standard]==0.55.0
+websockets==15.0.0
+pydantic==2.12.1
+pyyaml==6.0.2
+# AI 与视觉
+openai==1.80.0
+mss==9.0.1
+pillow==11.1.0
+# GPU 与系统检测（官方 nvidia-ml-py，代码内 import pynvml）
+nvidia-ml-py==13.595.45
+psutil==6.1.1
+# 语音链路（MVP）
+edge-tts==7.3.1

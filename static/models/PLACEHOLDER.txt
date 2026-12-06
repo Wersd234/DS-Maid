@@ -1,0 +1,1 @@
+请从 https://github.com/tegnike/deepseek-chan-vrm 下载 DeepSeek-chan.vrm 放入本目录，命名为 DeepSeek-chan.vrm
