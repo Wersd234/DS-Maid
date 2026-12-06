@@ -45,3 +45,7 @@ data/vendor_cache/
 .idea/
 .DS_Store
 Thumbs.db
+
+# 临时测试脚本
+_test_launch*.bat
+_test*.bat
