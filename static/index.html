@@ -306,6 +306,9 @@ class MmdStage {
     B.GetMmdWasmInstance = (await import("babylon-mmd/esm/Runtime/Optimized/mmdWasmInstance.js")).GetMmdWasmInstance;
     B.MmdWasmRuntime = (await import("babylon-mmd/esm/Runtime/Optimized/mmdWasmRuntime.js")).MmdWasmRuntime;
     B.MmdWasmPhysics = (await import("babylon-mmd/esm/Runtime/Optimized/Physics/mmdWasmPhysics.js")).MmdWasmPhysics;
+    B.VmdLoader = (await import("babylon-mmd/esm/Loader/vmdLoader.js")).VmdLoader;
+    await import("babylon-mmd/esm/Runtime/Animation/mmdRuntimeModelAnimation.js");
+    await import("babylon-mmd/esm/Runtime/Optimized/Animation/mmdWasmRuntimeModelAnimation.js");
     this.THREE = B;
   }
 
@@ -501,9 +504,24 @@ class MmdStage {
   }
 
   playMotion(name) {
-    const dur = { wave: 2800, nod: 1500, shy: 2600, think: 3200, sway: 5200, cheer: 3000 }[name] || 0;
+    const dur = { nod: 1500, sway: 5200, think: 3200 }[name] || 0;
     this.motion = { name: name || "idle", t: 0, dur };
     return this.motion.name;
+  }
+
+  // 播放 .vmd 动作（专业骨骼动画，替代程序化手臂动作）
+  async playVmd(url) {
+    if (!this.model || !this.scene) return;
+    try {
+      const B = this.THREE;
+      if (!this.vmdLoader) this.vmdLoader = new B.VmdLoader(this.scene);
+      const anim = await this.vmdLoader.loadAsync("vmd_" + Date.now(), url);
+      const handle = this.model.createRuntimeAnimation(anim);
+      this.model.setRuntimeAnimation(handle);
+    } catch (e) {
+      console.error("[vmd] 播放失败", e);
+      HUD.toast("动作加载失败：" + (e && e.message ? e.message : url));
+    }
   }
 
   _setBone(key, axis, angle) {
@@ -600,20 +618,15 @@ class MmdStage {
     look.x += (ty - look.x) * 0.08;
     look.y += (tp - look.y) * 0.08;
 
-    // 待机基础（世界 Z 角：左负右正 = 自然下垂）
+    // 待机基础：呼吸 + 轻微重心/头部游移（自然，不碰手臂）
     let upX = Math.sin(t * 1.05) * 0.016;
     let upY = Math.sin(t * 0.55) * 0.022;
     let upZ = Math.sin(t * 0.7) * 0.010;
     let headX = look.y * 0.22 + Math.sin(t * 0.42) * 0.018;
     let headY = look.x * 0.32 + Math.sin(t * 0.33) * 0.02;
     let headZ = Math.sin(t * 0.5) * 0.018;
-    let armLz = -0.55, armRz = 0.55;
-    let armLy = 0, armRy = 0;
-    let elbowL = -0.62, elbowR = 0.62;
-    let elbowLy = 0, elbowRy = 0;
-    let wristL = 0, wristR = 0;
 
-    // 动作叠加（回绕到 idle）
+    // 动作（仅头/上身，安全自然；手臂动作交给 .vmd）
     const m = this.motion;
     if (m && m.name !== "idle") {
       m.t += dt;
@@ -621,56 +634,24 @@ class MmdStage {
       const env = Math.sin(Math.PI * p);
       const ph = m.t / 1000;
       switch (m.name) {
-        case "wave": {
-          const raise = sm(Math.min(1, m.t / 520));
-          const lower = sm(Math.max(0, (m.t - (m.dur - 620)) / 620));
-          const amp = Math.max(0, raise - lower);
-          // 直臂上举 + 整臂挥动 + 手腕小摆（不做肘弯，避免断裂感）
-          armRz = 0.55 - 2.20 * raise + Math.sin(ph * 8) * 0.20 * amp;
-          wristR = 0.4 * raise + Math.sin(ph * 8 + 0.6) * 0.25 * amp;
-          headY += 0.10 * env; headZ += 0.05 * env;
-          break;
-        }
         case "nod":
           headX += Math.sin(ph * 5.2) * 0.26 * env;
           upX += Math.sin(ph * 5.2 + 0.4) * 0.035 * env;
           break;
-        case "shy":
-          // 低头害羞，手臂保持自然垂放（避免前伸透视缩短）
-          headX += 0.30 * env; headY -= 0.16 * env;
-          upX += 0.06 * env;
+        case "sway":
+          upY += Math.sin(ph * 1.6) * 0.12 * env;
+          headY += Math.sin(ph * 1.6) * 0.08 * env;
           break;
         case "think":
           headX -= 0.10 * env; headY += 0.20 * env; headZ += 0.30 * env;
           break;
-        case "sway":
-          upY += Math.sin(ph * 1.6) * 0.10 * env;
-          headY += Math.sin(ph * 1.6) * 0.06 * env;
-          armLz = -0.55 + Math.sin(ph * 1.6) * 0.10 * env;
-          armRz = 0.55 - Math.sin(ph * 1.6) * 0.10 * env;
-          break;
-        case "cheer":
-          armLz = -0.55 + 2.30 * env;
-          armRz = 0.55 - 2.30 * env;
-          headX -= 0.12 * env;
-          break;
       }
-      // 直臂：肘部跟随上臂世界朝向，避免“断臂”
-      elbowL = armLz;
-      elbowR = armRz;
       if (m.t >= m.dur) this.playMotion("idle");
     }
 
     // 头/颈分层：转头更自然
     const neckY = headY * 0.34, neckX = headX * 0.28;
     headY -= neckY; headX -= neckX;
-
-    // 调试覆盖（世界角）
-    if (this.debugArm) {
-      if (this.debugArm.armRz !== undefined) armRz = this.debugArm.armRz;
-      if (this.debugArm.elbowR !== undefined) elbowR = this.debugArm.elbowR;
-      if (this.debugArm.wristR !== undefined) wristR = this.debugArm.wristR;
-    }
 
     // 躯干/颈/头/眼（局部，以 T-Pose 为基准）
     if (this.boneRest.upper_body) {
@@ -698,14 +679,13 @@ class MmdStage {
       this._slerpBone("right_eye", this.boneRest.right_eye.multiply(this._q(new B.Vector3(0, 1, 0), eyeX, new B.Vector3(1, 0, 0), eyeY)), dt, 0.04);
     }
 
-    // 手臂：世界空间（T-Pose 基准；Y 轴前摆 + Z 轴抬放，Y 轴转掌）
-    this._setBoneWorld("left_arm", this._q(new B.Vector3(0, 1, 0), armLy, new B.Vector3(0, 0, 1), armLz), dt, 0.12);
-    this._setBoneWorld("right_arm", this._q(new B.Vector3(0, 1, 0), armRy, new B.Vector3(0, 0, 1), armRz), dt, 0.12);
-    // 直臂：肘部使用与上臂完全相同的世界朝向，避免断臂
-    this._setBoneWorld("left_elbow", this._q(new B.Vector3(0, 1, 0), armLy, new B.Vector3(0, 0, 1), armLz), dt, 0.10);
-    this._setBoneWorld("right_elbow", this._q(new B.Vector3(0, 1, 0), armRy, new B.Vector3(0, 0, 1), armRz), dt, 0.10);
-    this._setBoneWorld("left_wrist", this._q(new B.Vector3(0, 1, 0), wristL), dt, 0.06);
-    this._setBoneWorld("right_wrist", this._q(new B.Vector3(0, 1, 0), wristR), dt, 0.06);
+    // 手臂：自然下垂（局部 Z 轴浅 A-Pose，已验证自然；不碰肘/腕，避免翻腕/断臂）
+    if (this.boneRest.left_arm) {
+      this._slerpBone("left_arm", this.boneRest.left_arm.multiply(this._q(new B.Vector3(0, 0, 1), -0.5)), dt, 0.10);
+    }
+    if (this.boneRest.right_arm) {
+      this._slerpBone("right_arm", this.boneRest.right_arm.multiply(this._q(new B.Vector3(0, 0, 1), 0.5)), dt, 0.10);
+    }
 
     // 眨眼 + 口型
     if (this.model && this.model.morph) {
@@ -849,7 +829,11 @@ function applyReply(data) {
   stage.setMood(state.mood);
   if (state.mode === "2d") renderer2d.setMood(state.mood);
   if (data.audio_url) audioLayer.play(data.audio_url);
-  if (data.motion && data.motion !== "idle") stage.playMotion(data.motion);
+  if (data.motion && data.motion !== "idle") {
+    const vmd = state.motions.find((u) => u.toLowerCase().includes(data.motion));
+    if (vmd) stage.playVmd(vmd);
+    else stage.playMotion(data.motion);
+  }
 }
 
 async function sendChat(text, watchScreen) {
@@ -896,13 +880,19 @@ function bindHUD() {
   });
   $("#btn-watch").addEventListener("click", () => sendChat("", true));
 
-  const MOTION_ORDER = ["wave", "nod", "shy", "think", "sway", "cheer"];
-  const MOTION_LABEL = { wave: "挥手", nod: "点头", shy: "害羞", think: "思考", sway: "摇摆", cheer: "欢呼" };
-  let motionIdx = 0;
-  $("#btn-motion").addEventListener("click", () => {
-    const name = MOTION_ORDER[motionIdx++ % MOTION_ORDER.length];
-    stage.playMotion(name);
-    HUD.toast(`动作：${MOTION_LABEL[name]}`);
+  const MOTION_ORDER = ["nod", "sway", "think"];
+  const MOTION_LABEL = { nod: "点头", sway: "摇摆", think: "思考" };
+  let motionIdx = 0, vmdIdx = 0;
+  $("#btn-motion").addEventListener("click", async () => {
+    if (state.motions.length) {
+      const url = state.motions[vmdIdx++ % state.motions.length];
+      await stage.playVmd(url);
+      HUD.toast("动作：" + decodeURIComponent(url.split("/").pop()));
+    } else {
+      const name = MOTION_ORDER[motionIdx++ % MOTION_ORDER.length];
+      stage.playMotion(name);
+      HUD.toast("动作：" + MOTION_LABEL[name]);
+    }
   });
   $("#btn-cam").addEventListener("click", () => stage.nextView());
 
